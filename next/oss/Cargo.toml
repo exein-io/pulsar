@@ -1,0 +1,20 @@
+[package]
+name = "pulsar-next-oss"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[lib]
+path = "src/oss.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+bpf-filtering = { workspace = true }
+log = { workspace = true }
+pulsar-next-bpf = { workspace = true }
+pulsar-next-core = { workspace = true }
+pulsar-next-rules-engine = { workspace = true }
+pulsar-next-threat-logger = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+toml = { workspace = true }

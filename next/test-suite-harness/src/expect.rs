@@ -7,7 +7,7 @@
 
 use std::{collections::BTreeSet, fmt::Write, sync::Arc};
 
-use next_core::{
+use pulsar_next_core::{
     event::Event,
     payload::{PayloadKind, PayloadSet},
 };

@@ -1,7 +1,7 @@
 //! Prints the records of the process probe, to review the ring and the record
 //! ABI. Needs root.
 //!
-//!     cargo build -p next-bpf --example dump
+//!     cargo build -p pulsar-next-bpf --example dump
 //!     sudo target/debug/examples/dump [ring size in KiB]
 //!
 //! A small ring (e.g. 16) loses records under load; every loss is printed at
@@ -10,14 +10,14 @@
 
 use std::collections::HashSet;
 
-use next_bpf::{
+use nix::time::{ClockId, clock_gettime};
+use pulsar_next_bpf::{
     abi::pulsar_subject,
     loader::{Loader, LoaderConfig},
     process::{self, ProcessRecord},
     record::{Field, RecordView},
     ring::{LossCounters, LossCursor, Record, Ring},
 };
-use nix::time::{ClockId, clock_gettime};
 use tokio::sync::mpsc;
 
 const CHANNEL_SIZE: usize = 4096;

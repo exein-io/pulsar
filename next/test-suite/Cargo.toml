@@ -1,5 +1,5 @@
 [package]
-name = "next-test-suite"
+name = "pulsar-next-test-suite"
 version.workspace = true
 license.workspace = true
 edition.workspace = true
@@ -16,6 +16,6 @@ path = "src/exec_target.rs"
 [dependencies]
 anyhow = { workspace = true }
 bpf-filtering = { workspace = true }
-next-core = { workspace = true }
-next-test-suite-harness = { workspace = true }
 nix = { workspace = true, features = ["feature", "process", "user"] }
+pulsar-next-core = { workspace = true }
+pulsar-next-test-suite-harness = { workspace = true }

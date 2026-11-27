@@ -1,14 +1,14 @@
-//! The OSS daemon's configuration and default components, also used by
-//! builds that extend Pulsar.
+//! Pulsar's configuration, `pulsar.toml`, and the OSS components it enables.
+//! Daemons are built on it: `pulsard-next`, and builds that extend Pulsar.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use bpf_filtering::config::Config as FilteringConfig;
-use next_bpf::loader::{DEFAULT_PIN_DIR, LoaderConfig, LogLevel, default_ring_size};
-use next_core::{CoreConfig, Schema, daemon::PulsarBuilder, probe::ProcessProbe};
-use next_rules_engine::RulesDetector;
-use next_threat_logger::ThreatLogger;
+use pulsar_next_bpf::loader::{DEFAULT_PIN_DIR, LoaderConfig, LogLevel, default_ring_size};
+use pulsar_next_core::{CoreConfig, Schema, daemon::PulsarBuilder, probe::ProcessProbe};
+use pulsar_next_rules_engine::RulesDetector;
+use pulsar_next_threat_logger::ThreatLogger;
 use serde::Deserialize;
 
 /// `pulsar.toml`.
@@ -45,9 +45,9 @@ pub struct Modules {
     #[serde(rename = "process-monitor")]
     pub process_monitor: Module<FilteringConfig>,
     #[serde(rename = "rules-engine")]
-    pub rules_engine: Module<next_rules_engine::Config>,
+    pub rules_engine: Module<pulsar_next_rules_engine::Config>,
     #[serde(rename = "threat-logger")]
-    pub threat_logger: Module<next_threat_logger::Config>,
+    pub threat_logger: Module<pulsar_next_threat_logger::Config>,
 }
 
 #[derive(Deserialize)]

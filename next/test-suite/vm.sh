@@ -13,7 +13,7 @@ shift
 target=x86_64-unknown-linux-musl
 root=$(cd "$(dirname "$0")/../.." && pwd)
 
-cargo build --quiet --manifest-path "$root/Cargo.toml" -p next-test-suite --target "$target"
+cargo build --quiet --manifest-path "$root/Cargo.toml" -p pulsar-next-test-suite --target "$target"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

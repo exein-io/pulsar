@@ -9,7 +9,7 @@
 
 use std::fmt::Debug;
 
-use next_core::payload::{Argv, FileFlags, Text};
+use pulsar_next_core::payload::{Argv, FileFlags, Text};
 
 use crate::expect::Field;
 

@@ -2194,141 +2194,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
-name = "next-bpf"
-version = "0.11.0-alpha.1"
-dependencies = [
- "anyhow",
- "aya",
- "aya-obj",
- "bpf-feature-autodetect",
- "bpf-features",
- "next-bpf-builder",
- "nix",
- "thiserror 2.0.20",
- "tokio",
- "zerocopy",
-]
-
-[[package]]
-name = "next-bpf-builder"
-version = "0.11.0-alpha.1"
-dependencies = [
- "anyhow",
- "bindgen",
- "bpf-features",
- "quote",
-]
-
-[[package]]
-name = "next-core"
-version = "0.11.0-alpha.1"
-dependencies = [
- "anyhow",
- "aya",
- "bpf-common",
- "bpf-filtering",
- "linux-raw-sys",
- "log",
- "next-bpf",
- "nix",
- "serde",
- "thiserror 2.0.20",
- "tokio",
- "uuid",
- "validatron",
-]
-
-[[package]]
-name = "next-extension-example"
-version = "0.11.0-alpha.1"
-dependencies = [
- "anyhow",
- "aya",
- "clap",
- "env_logger",
- "log",
- "next-bpf",
- "next-bpf-builder",
- "next-core",
- "next-pulsard",
- "serde",
- "serde_json",
- "tokio",
- "validatron",
- "zerocopy",
-]
-
-[[package]]
-name = "next-pulsard"
-version = "0.11.0-alpha.1"
-dependencies = [
- "anyhow",
- "bpf-filtering",
- "clap",
- "env_logger",
- "log",
- "next-bpf",
- "next-core",
- "next-rules-engine",
- "next-threat-logger",
- "serde",
- "tokio",
- "toml",
-]
-
-[[package]]
-name = "next-rules-engine"
-version = "0.11.0-alpha.1"
-dependencies = [
- "glob",
- "lalrpop",
- "lalrpop-util",
- "log",
- "next-core",
- "serde",
- "thiserror 2.0.20",
- "toml",
- "validatron",
-]
-
-[[package]]
-name = "next-test-suite"
-version = "0.11.0-alpha.1"
-dependencies = [
- "anyhow",
- "bpf-filtering",
- "next-core",
- "next-test-suite-harness",
- "nix",
-]
-
-[[package]]
-name = "next-test-suite-harness"
-version = "0.11.0-alpha.1"
-dependencies = [
- "anyhow",
- "env_logger",
- "ipc-channel",
- "libtest-mimic",
- "next-core",
- "nix",
- "procspawn",
- "serde",
- "tokio",
- "validatron",
-]
-
-[[package]]
-name = "next-threat-logger"
-version = "0.11.0-alpha.1"
-dependencies = [
- "next-core",
- "serde",
- "serde_json",
- "thiserror 2.0.20",
-]
-
-[[package]]
 name = "nix"
 version = "0.31.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2794,6 +2659,151 @@ dependencies = [
  "tokio",
  "toml",
  "validatron",
+]
+
+[[package]]
+name = "pulsar-next-bpf"
+version = "0.11.0-alpha.1"
+dependencies = [
+ "anyhow",
+ "aya",
+ "aya-obj",
+ "bpf-feature-autodetect",
+ "bpf-features",
+ "nix",
+ "pulsar-next-bpf-builder",
+ "thiserror 2.0.20",
+ "tokio",
+ "zerocopy",
+]
+
+[[package]]
+name = "pulsar-next-bpf-builder"
+version = "0.11.0-alpha.1"
+dependencies = [
+ "anyhow",
+ "bindgen",
+ "bpf-features",
+ "quote",
+]
+
+[[package]]
+name = "pulsar-next-core"
+version = "0.11.0-alpha.1"
+dependencies = [
+ "anyhow",
+ "aya",
+ "bpf-common",
+ "bpf-filtering",
+ "linux-raw-sys",
+ "log",
+ "nix",
+ "pulsar-next-bpf",
+ "serde",
+ "thiserror 2.0.20",
+ "tokio",
+ "uuid",
+ "validatron",
+]
+
+[[package]]
+name = "pulsar-next-extension-example"
+version = "0.11.0-alpha.1"
+dependencies = [
+ "anyhow",
+ "aya",
+ "clap",
+ "env_logger",
+ "log",
+ "pulsar-next-bpf",
+ "pulsar-next-bpf-builder",
+ "pulsar-next-core",
+ "pulsar-next-oss",
+ "serde",
+ "serde_json",
+ "tokio",
+ "validatron",
+ "zerocopy",
+]
+
+[[package]]
+name = "pulsar-next-oss"
+version = "0.11.0-alpha.1"
+dependencies = [
+ "anyhow",
+ "bpf-filtering",
+ "log",
+ "pulsar-next-bpf",
+ "pulsar-next-core",
+ "pulsar-next-rules-engine",
+ "pulsar-next-threat-logger",
+ "serde",
+ "toml",
+]
+
+[[package]]
+name = "pulsar-next-pulsard"
+version = "0.11.0-alpha.1"
+dependencies = [
+ "anyhow",
+ "clap",
+ "env_logger",
+ "log",
+ "pulsar-next-core",
+ "pulsar-next-oss",
+ "tokio",
+]
+
+[[package]]
+name = "pulsar-next-rules-engine"
+version = "0.11.0-alpha.1"
+dependencies = [
+ "glob",
+ "lalrpop",
+ "lalrpop-util",
+ "log",
+ "pulsar-next-core",
+ "serde",
+ "thiserror 2.0.20",
+ "toml",
+ "validatron",
+]
+
+[[package]]
+name = "pulsar-next-test-suite"
+version = "0.11.0-alpha.1"
+dependencies = [
+ "anyhow",
+ "bpf-filtering",
+ "nix",
+ "pulsar-next-core",
+ "pulsar-next-test-suite-harness",
+]
+
+[[package]]
+name = "pulsar-next-test-suite-harness"
+version = "0.11.0-alpha.1"
+dependencies = [
+ "anyhow",
+ "env_logger",
+ "ipc-channel",
+ "libtest-mimic",
+ "nix",
+ "procspawn",
+ "pulsar-next-core",
+ "serde",
+ "tokio",
+ "validatron",
+]
+
+[[package]]
+name = "pulsar-next-threat-logger"
+version = "0.11.0-alpha.1"
+dependencies = [
+ "pulsar-next-core",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
 ]
 
 [[package]]

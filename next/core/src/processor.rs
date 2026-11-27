@@ -7,7 +7,7 @@
 
 use std::{collections::HashMap, future::Future, sync::Arc, time::SystemTime};
 
-use next_bpf::{
+use pulsar_next_bpf::{
     ProducerId,
     ring::{LossCursor, Record},
 };

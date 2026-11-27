@@ -18,7 +18,7 @@
 use std::{sync::Arc, time::Duration};
 
 use anyhow::{Context, bail};
-use next_core::{
+use pulsar_next_core::{
     CoreConfig, Oss, Pulsar, Schema,
     daemon::PulsarBuilder,
     event::Event,
@@ -99,7 +99,7 @@ impl<S: Schema> TestDaemon<S> {
             .await
             .context("starting the daemon")?;
         let (shutdown, stop) = oneshot::channel();
-        let running = tokio::spawn(running.run(async {
+        let running = tokio::spawn(running.with_graceful_shutdown(async {
             stop.await.ok();
         }));
         Ok(Self {

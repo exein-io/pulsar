@@ -4,7 +4,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use engine::RuleEngine;
-use next_core::{
+use pulsar_next_core::{
     Schema,
     event::Event,
     payload::KindOf,

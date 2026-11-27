@@ -2,7 +2,7 @@
 
 use std::{fmt, time::SystemTime};
 
-use next_bpf::abi::pulsar_subject;
+use pulsar_next_bpf::abi::pulsar_subject;
 use serde::Serialize;
 use validatron::{Validatron, ValidatronClass};
 

@@ -1,6 +1,6 @@
 //! Probes: a kernel object and the decoder of its records.
 
-use next_bpf::{
+use pulsar_next_bpf::{
     loader::ProbeSpec,
     process::{self, ProcessRecord},
     record::{DecodeError, Field, RecordView},
@@ -23,8 +23,8 @@ pub trait Probe<S: Schema>: Send + 'static {
         false
     }
 
-    /// Second decoding step: `next_bpf` checked the record and its producer
-    /// module decodes the C layout; this maps the result to payloads.
+    /// Second decoding step: `pulsar_next_bpf` checked the record and its
+    /// producer module decodes the C layout; this maps the result to payloads.
     fn decode(
         &self,
         record: &RecordView<'_>,

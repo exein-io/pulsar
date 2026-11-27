@@ -78,6 +78,7 @@ members = [
     "next/core",
     "next/rules-engine",
     "next/reporters/threat-logger",
+    "next/oss",
     "next/pulsard",
     "next/extension-example",
     "next/test-suite",
@@ -111,13 +112,13 @@ process-monitor = { path = "crates/modules/process-monitor" }
 rules-engine = { path = "crates/modules/rules-engine" }
 smtp-notifier = { path = "crates/modules/smtp-notifier" }
 # Architecture prototype
-next-bpf = { path = "next/bpf" }
-next-bpf-builder = { path = "next/bpf-builder" }
-next-core = { path = "next/core" }
-next-pulsard = { path = "next/pulsard" }
-next-rules-engine = { path = "next/rules-engine" }
-next-test-suite-harness = { path = "next/test-suite-harness" }
-next-threat-logger = { path = "next/reporters/threat-logger" }
+pulsar-next-bpf = { path = "next/bpf" }
+pulsar-next-bpf-builder = { path = "next/bpf-builder" }
+pulsar-next-core = { path = "next/core" }
+pulsar-next-oss = { path = "next/oss" }
+pulsar-next-rules-engine = { path = "next/rules-engine" }
+pulsar-next-test-suite-harness = { path = "next/test-suite-harness" }
+pulsar-next-threat-logger = { path = "next/reporters/threat-logger" }
 # External
 anyhow = "1.0.104"
 aya = "0.14.0"

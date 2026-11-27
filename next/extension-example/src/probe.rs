@@ -1,10 +1,10 @@
 //! The second decoding step: syscall records to the extension's payloads.
 
-use next_bpf::{
+use pulsar_next_bpf::{
     loader::ProbeSpec,
     record::{DecodeError, RecordView},
 };
-use next_core::probe::{Decoded, Probe};
+use pulsar_next_core::probe::{Decoded, Probe};
 
 use crate::{
     schema::{Ext, ExtPayload},

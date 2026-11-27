@@ -20,7 +20,9 @@ pub trait ThreatKindSet: Serialize + Clone + fmt::Debug + Send + Sync + 'static 
 /// given ones:
 ///
 /// ```ignore
-/// next_core::compose_threat_kind! { pub ExtThreatKind { Ml { score: f32 } } }
+/// pulsar_next_core::compose_threat_kind! {
+///     pub ExtThreatKind { Ml { score: f32 } }
+/// }
 /// ```
 ///
 /// The enum derives `serde::Serialize`, so the calling crate depends on `serde`.

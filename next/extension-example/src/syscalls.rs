@@ -1,7 +1,7 @@
 //! The syscalls producer, `probes/syscalls.bpf.c`: the first decoding step,
-//! as next-bpf's producer modules do it for Pulsar's own probes.
+//! as pulsar-next-bpf's producer modules do it for Pulsar's own probes.
 
-use next_bpf::{
+use pulsar_next_bpf::{
     BpfFeatures,
     loader::{Attach, ProbeSpec},
     record::{DecodeError, RecordView},
@@ -13,7 +13,7 @@ use self::abi::{EXAMPLE_SYSCALL_ACTIVITY, EXAMPLE_SYSCALLS_MAX, example_syscall_
 #[allow(non_camel_case_types, non_upper_case_globals, dead_code)]
 mod abi {
     // The generated types refer to Pulsar's record header by name.
-    use next_bpf::abi::*;
+    use pulsar_next_bpf::abi::*;
 
     include!(concat!(env!("OUT_DIR"), "/abi.rs"));
 }

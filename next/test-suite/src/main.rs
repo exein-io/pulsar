@@ -8,5 +8,5 @@ mod process;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    next_test_suite_harness::run(process::tests)
+    pulsar_next_test_suite_harness::run(process::tests)
 }

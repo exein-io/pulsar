@@ -1,12 +1,15 @@
 [package]
-name = "next-threat-logger"
+name = "pulsar-next-threat-logger"
 version.workspace = true
 license.workspace = true
 edition.workspace = true
 repository.workspace = true
 
+[lib]
+path = "src/threat_logger.rs"
+
 [dependencies]
-next-core = { workspace = true }
+pulsar-next-core = { workspace = true }
 
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

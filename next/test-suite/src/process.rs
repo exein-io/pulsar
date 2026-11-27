@@ -10,18 +10,18 @@ use std::{
 
 use anyhow::Context;
 use bpf_filtering::{config::Rule, maps::Image};
-use next_core::payload::Argv;
-use next_test_suite_harness::{
+use nix::{
+    sys::{prctl, wait::waitpid},
+    unistd::{Gid, Pid, SysconfVar, Uid, getgid, getpid, getppid, getuid, setgid, setuid, sysconf},
+};
+use pulsar_next_core::payload::Argv;
+use pulsar_next_test_suite_harness::{
     Test, TestResult, Verdict, Watched,
     daemon::TestDaemon,
     expect::{expect, expect_lost, only},
     helper::{self, Helper},
     pattern::{ChangeParent, CredentialsChange, Exec, Exit, Fork},
     watch,
-};
-use nix::{
-    sys::{prctl, wait::waitpid},
-    unistd::{Gid, Pid, SysconfVar, Uid, getgid, getpid, getppid, getuid, setgid, setuid, sysconf},
 };
 
 pub fn tests() -> Vec<Test> {

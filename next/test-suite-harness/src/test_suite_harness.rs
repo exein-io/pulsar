@@ -21,7 +21,7 @@ use crate::{
 };
 
 #[doc(hidden)]
-pub use next_core as __next_core;
+pub use pulsar_next_core as __pulsar_next_core;
 
 /// Runs the tests `tests` returns. Call it first in `main`.
 pub fn run(tests: impl FnOnce() -> Vec<Test>) -> ExitCode {

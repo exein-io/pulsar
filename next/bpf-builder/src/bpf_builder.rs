@@ -70,9 +70,9 @@ pub fn embed(name: &str) -> anyhow::Result<()> {
 // `headers`, with zerocopy derives so records can be read from bytes without
 // unsafe code. Only `<prefix>_*` types and `<PREFIX>_*` constants are kept.
 //
-// The `pulsar_*` types are generated only by next-bpf. An extension's types
-// refer to them by name, so the extension includes its file where
-// `next_bpf::abi::*` is in scope.
+// The `pulsar_*` types are generated only by pulsar-next-bpf. An extension's
+// types refer to them by name, so the extension includes its file where
+// `pulsar_next_bpf::abi::*` is in scope.
 pub fn generate_abi(
     prefix: &str,
     headers: &[&str],

@@ -31,7 +31,8 @@ pub const DEFAULT_PIN_DIR: &str = "/sys/fs/bpf/pulsar-next/v1";
 /// What [`Loader`] needs to load and attach a probe.
 pub struct ProbeSpec {
     pub name: &'static str,
-    /// One object per set of kernel features (see `next_bpf_builder::embed`).
+    /// One object per set of kernel features (see
+    /// `pulsar_next_bpf_builder::embed`).
     pub objects: &'static [(BpfFeatures, &'static [u8])],
     /// The programs to attach on a kernel with the given features.
     pub programs: fn(&BpfFeatures) -> Vec<Attach>,

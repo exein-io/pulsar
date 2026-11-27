@@ -1,14 +1,20 @@
 //! Composing and running Pulsar: probes, detectors and reporters around one
 //! processor.
 
-use std::{future::Future, marker::PhantomData, os::unix::ffi::OsStringExt, sync::Arc};
+use std::{
+    future::{self, Future, IntoFuture},
+    marker::PhantomData,
+    os::unix::ffi::OsStringExt,
+    pin::Pin,
+    sync::Arc,
+};
 
 use anyhow::Context;
 use bpf_filtering::{
     config::{Config as FilteringConfig, Rule},
     maps::{Image, RuleMap},
 };
-use next_bpf::{
+use pulsar_next_bpf::{
     loader::{LoadedProbe, Loader, LoaderConfig},
     ring::Ring,
 };
@@ -227,20 +233,67 @@ impl<S: Schema> Running<S> {
         self.tap.subscribe()
     }
 
-    /// Runs until `shutdown` completes, then detaches the probes and lets the
-    /// processor and the reporters finish what they have.
-    pub async fn run(self, shutdown: impl Future<Output = ()>) -> anyhow::Result<Stats> {
-        shutdown.await;
-        drop(self.objects);
+    /// Runs until `signal` completes, then detaches the probes and lets the
+    /// processor and the reporters finish what they have. Stops earlier, with
+    /// an error, when the pipeline can't go on: reading the ring failed, or
+    /// the processor panicked.
+    pub async fn with_graceful_shutdown(
+        self,
+        signal: impl Future<Output = ()>,
+    ) -> anyhow::Result<Stats> {
+        let Self {
+            loader,
+            objects,
+            mut ingest,
+            mut processor,
+            reporters,
+            ..
+        } = self;
+        // Neither task ends by itself unless something failed: the reader
+        // holds the processor's only input, so it ends when reading fails or
+        // the processor is gone, and the processor only when it panics.
+        let mut read = None;
+        let mut processed = None;
+        tokio::select! {
+            () = signal => {}
+            result = &mut ingest => read = Some(result),
+            result = &mut processor => processed = Some(result),
+        }
+        drop(objects);
         // Reading stops; the processor drains its queue and returns.
-        self.ingest.abort();
-        let stats = self.processor.await?;
-        for reporter in self.reporters {
+        let read = match read {
+            Some(read) => read,
+            None => {
+                ingest.abort();
+                ingest.await
+            }
+        };
+        let stats = match processed {
+            Some(stats) => stats,
+            None => processor.await,
+        }
+        .context("running the processor")?;
+        for reporter in reporters {
             reporter.await?;
         }
-        if let Err(err) = self.loader.remove_pins() {
+        if let Err(err) = loader.remove_pins() {
             log::warn!("removing pins: {err}");
         }
+        match read {
+            Ok(read) => read.context("reading the ring")?,
+            Err(err) if err.is_cancelled() => {}
+            Err(err) => return Err(anyhow::Error::new(err).context("reading the ring")),
+        }
         Ok(stats)
+    }
+}
+
+/// Runs with no shutdown signal: until the pipeline can't go on.
+impl<S: Schema> IntoFuture for Running<S> {
+    type Output = anyhow::Result<Stats>;
+    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(self.with_graceful_shutdown(future::pending()))
     }
 }

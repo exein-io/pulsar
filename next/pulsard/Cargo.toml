@@ -1,5 +1,5 @@
 [package]
-name = "next-pulsard"
+name = "pulsar-next-pulsard"
 version.workspace = true
 license.workspace = true
 edition.workspace = true
@@ -11,14 +11,9 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = { workspace = true }
-bpf-filtering = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
 env_logger = { workspace = true }
 log = { workspace = true }
-next-bpf = { workspace = true }
-next-core = { workspace = true }
-next-rules-engine = { workspace = true }
-next-threat-logger = { workspace = true }
-serde = { workspace = true, features = ["derive"] }
+pulsar-next-core = { workspace = true }
+pulsar-next-oss = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal"] }
-toml = { workspace = true }

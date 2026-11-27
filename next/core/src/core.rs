@@ -2,8 +2,8 @@
 //! and the builder that wires probes, detectors and reporters together.
 //!
 //! ```text
-//! ring (next_bpf) ─▶ ingest task ─▶ processor task ─▶ threats ─▶ reporter tasks
-//!                                    decode, table, detectors
+//! ring (pulsar_next_bpf) ─▶ ingest task ─▶ processor task ─▶ threats ─▶ reporter tasks
+//!                                           decode, table, detectors
 //! ```
 //!
 //! An extension (pulsar-enterprise, a community crate) brings its own probes,

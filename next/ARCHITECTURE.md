@@ -18,15 +18,18 @@ probes ─▶ ring buffer ─▶ ingest task ─▶ processor task ─▶ report
 5. Extensions are types, not plugins. A build chooses a `Schema`: payload and threat kind enums composed by macros from the OSS variants and its own. Probes, detectors and reporters are generic over it, and rules can match extension payloads. `extension-example` shows how pulsar-enterprise would use this: its probe writes into the shared ring, and it adds its own payload, rule, detector and reporter, using only public APIs.
 6. No record is lost at start. The ring is read before any probe is attached, process probes are attached before `/proc` is read, and all other probes after that.
 
-Details are in the code. Good starting points are `core/src/lib.rs` and `bpf/include/pulsar/abi.h`.
+Details are in the code. Good starting points are `core/src/core.rs` and `bpf/include/pulsar/abi.h`.
 
 ## Crates
+
+The crate in folder `core` is the package `pulsar-next-core`, with its root in `src/core.rs` instead of `src/lib.rs`. The other crates are named the same way.
 
 - `bpf-builder`: compiles probes and generates Rust types from ABI headers. Extensions use it too.
 - `bpf`: all kernel code, the C SDK in `include/pulsar/`, the loader and the ring reader.
 - `core`: events, payloads, threats, the process table, the processor and the builder.
 - `rules-engine`, `reporters/threat-logger`: copies of the current crates, adapted.
-- `pulsard`: the `pulsard-next` binary and its configuration.
+- `oss`: the configuration (`pulsar.toml`) and the OSS components it enables. Daemons, including extensions, are built on it.
+- `pulsard`: the `pulsard-next` binary.
 - `extension-example`: a stand-in for pulsar-enterprise, with the `pulsard-example` binary.
 
 ## Not done

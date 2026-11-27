@@ -1,7 +1,7 @@
 use std::{collections::HashMap, fs, path::Path};
 
 use glob::glob;
-use next_core::{
+use pulsar_next_core::{
     Schema,
     event::Event,
     payload::{KindOf, PayloadKind, PayloadSet},

@@ -11,7 +11,9 @@
 //! crate of its tests, with [`patterns!`](crate::patterns):
 //!
 //! ```ignore
-//! ext::ext_payload_variants! { @with next_test_suite_harness::patterns [ext::ExtPayload] }
+//! ext::ext_payload_variants! {
+//!     @with pulsar_next_test_suite_harness::patterns [ext::ExtPayload]
+//! }
 //! ```
 //!
 //! The types are named after the variants, and one is `Send`: import them by
@@ -19,21 +21,21 @@
 
 use std::time::SystemTime;
 
-use next_core::{
+use pulsar_next_core::{
     event::{self, Container, Subject},
     payload::Text,
 };
 
 #[cfg(doc)]
-use next_core::payload::OssPayload;
+use pulsar_next_core::payload::OssPayload;
 
 use crate::{
     expect::Field,
     matcher::{IntoMatcher, Matcher, check},
 };
 
-/// Makes the pattern types of a payload. Its variants come from next-core,
-/// after the path of the payload.
+/// Makes the pattern types of a payload. Its variants come from
+/// pulsar-next-core, after the path of the payload.
 #[macro_export]
 macro_rules! patterns {
     ($payload:path [$( $(#[$vmeta:meta])* $variant:ident {
@@ -91,7 +93,7 @@ macro_rules! patterns {
 
             fn fields(
                 &self,
-                event: &$crate::__next_core::event::Event<__Payload>,
+                event: &$crate::__pulsar_next_core::event::Event<__Payload>,
             ) -> Option<Vec<$crate::expect::Field>> {
                 let __Payload::$variant { $( $field ),* } = &event.payload else {
                     return None;
@@ -104,7 +106,7 @@ macro_rules! patterns {
     )* };
 }
 
-next_core::__oss_payload! { @with crate::patterns [next_core::payload::OssPayload] }
+pulsar_next_core::__oss_payload! { @with crate::patterns [pulsar_next_core::payload::OssPayload] }
 
 /// What a pattern expects of the header. The pid of the subject is the
 /// pattern's own.
@@ -195,7 +197,7 @@ impl Header {
 mod tests {
     use std::{sync::Arc, time::SystemTime};
 
-    use next_core::{
+    use pulsar_next_core::{
         event::{Event, Header, Subject},
         payload::{Argv, Text},
         processor::Stats,
@@ -208,7 +210,7 @@ mod tests {
         matcher::{contains, ends_with, ge, gt, le, lt, ne, satisfies, starts_with},
     };
 
-    next_core::compose_payload! {
+    pulsar_next_core::compose_payload! {
         pub TestPayload, kind = TestPayloadKind, variants = test_payload_variants {
             Custom { count: u64 },
         }

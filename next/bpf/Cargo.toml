@@ -1,5 +1,5 @@
 [package]
-name = "next-bpf"
+name = "pulsar-next-bpf"
 version.workspace = true
 license.workspace = true
 edition.workspace = true
@@ -8,6 +8,9 @@ repository.workspace = true
 # and SDK headers to build scripts of dependent crates, in DEP_BPF_ABI_INCLUDE,
 # so extension probes are built against the same headers.
 links = "bpf-abi"
+
+[lib]
+path = "src/bpf.rs"
 
 [dependencies]
 aya = { workspace = true }
@@ -26,4 +29,4 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal"] }
 
 [build-dependencies]
 anyhow = { workspace = true }
-next-bpf-builder = { workspace = true }
+pulsar-next-bpf-builder = { workspace = true }

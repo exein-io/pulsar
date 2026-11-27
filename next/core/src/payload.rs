@@ -38,7 +38,7 @@ pub type KindOf<S> = <<S as crate::Schema>::Payload as PayloadSet>::Kind;
 /// and its kind enum:
 ///
 /// ```ignore
-/// next_core::compose_payload! {
+/// pulsar_next_core::compose_payload! {
 ///     pub ExtPayload, kind = ExtPayloadKind {
 ///         SyscallActivity { total: u64, #[validatron(skip)] histogram: Vec<u64> },
 ///     }

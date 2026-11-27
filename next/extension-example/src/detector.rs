@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use next_core::{
+use pulsar_next_core::{
     event::Event,
     payload::{PayloadKind, PayloadSet},
     processor::{DetectCtx, Detector, Interest},

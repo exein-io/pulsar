@@ -15,7 +15,7 @@ use std::{
     time::SystemTime,
 };
 
-use next_core::{
+use pulsar_next_core::{
     Schema,
     processor::{ReportError, Reporter},
     threat::{Ancestor, ProcessSnapshot, Threat, ThreatKindSet},
@@ -185,7 +185,7 @@ fn plaintext<S: Schema>(threat: &Threat<S>, color: bool) -> String {
     if let Some(event) = &threat.event {
         let _ = write!(out, " {:?}", event.payload);
     }
-    // The lineage is under review, see next_core::table.
+    // The lineage is under review, see pulsar_next_core::table.
     for ancestor in &threat.lineage {
         let _ = match ancestor {
             Ancestor::Known {

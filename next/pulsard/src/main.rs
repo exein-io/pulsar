@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 
 use clap::Parser;
-use next_core::{Oss, Pulsar};
-use next_pulsard::{Config, OssDefaults};
+use pulsar_next_core::{Oss, Pulsar};
+use pulsar_next_oss::{Config, OssDefaults};
 use tokio::signal::unix::{SignalKind, signal};
 
 #[derive(Parser)]
@@ -28,7 +28,7 @@ async fn main() -> anyhow::Result<()> {
         .build()
         .await?;
     log::info!("pulsard-next running");
-    let stats = running.run(shutdown_signal()).await?;
+    let stats = running.with_graceful_shutdown(shutdown_signal()).await?;
     log::info!("stopped: {stats:?}");
     Ok(())
 }
