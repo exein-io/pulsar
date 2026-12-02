@@ -7,9 +7,11 @@
 //!
 //! Userspace side: [`loader::Loader`] loads probes into the ring,
 //! [`ring::Ring`] reads it in order, [`record::RecordView`] checks a record
-//! and the producer's module (e.g. [`process`]) decodes it.
+//! and the producer's module ([`process`], [`file`](mod@file), [`network`]) decodes it.
 
+pub mod file;
 pub mod loader;
+pub mod network;
 pub mod process;
 pub mod record;
 pub mod ring;
@@ -42,6 +44,12 @@ pub mod objects {
 
     pub static PROCESS: &[(BpfFeatures, &[u8])] =
         &include!(concat!(env!("OUT_DIR"), "/process_objects.rs"));
+
+    pub static FILE: &[(BpfFeatures, &[u8])] =
+        &include!(concat!(env!("OUT_DIR"), "/file_objects.rs"));
+
+    pub static NETWORK: &[(BpfFeatures, &[u8])] =
+        &include!(concat!(env!("OUT_DIR"), "/network_objects.rs"));
 
     /// The variant of `probe` built for `features`.
     pub fn select(

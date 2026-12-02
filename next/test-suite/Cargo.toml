@@ -16,6 +16,16 @@ path = "src/exec_target.rs"
 [dependencies]
 anyhow = { workspace = true }
 bpf-filtering = { workspace = true }
-nix = { workspace = true, features = ["feature", "process", "user"] }
+linux-raw-sys = { workspace = true }
+nix = { workspace = true, features = [
+    "feature",
+    "fs",
+    "mount",
+    "process",
+    "sched",
+    "signal",
+    "user",
+] }
 pulsar-next-core = { workspace = true }
 pulsar-next-test-suite-harness = { workspace = true }
+serde = { workspace = true }

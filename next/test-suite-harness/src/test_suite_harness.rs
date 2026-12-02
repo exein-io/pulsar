@@ -11,6 +11,7 @@ mod vm;
 
 use std::process::ExitCode;
 
+use pulsar_next_core::{Oss, daemon::PulsarBuilder, probe::ProcessProbe};
 use serde::{Serialize, de::DeserializeOwned};
 
 pub use outcome::{Outcome, Test, TestResult, Verdict};
@@ -52,15 +53,30 @@ pub struct Watched<R> {
 }
 
 /// Runs `f(args)` in a helper, see [`Helper::spawn`], while a daemon with
-/// the OSS probes watches. The recording ends with the exit of the helper.
+/// the process probe watches. The recording ends with the exit of the helper.
 pub async fn watch<A, R, F>(args: A, f: F) -> anyhow::Result<Watched<R>>
 where
     A: Serialize + DeserializeOwned,
     R: Serialize + DeserializeOwned + Send + 'static,
     F: Fn(A) -> R,
 {
+    watch_with(|pulsar| pulsar, args, f).await
+}
+
+/// [`watch`] with the probes `probes` adds to the process probe.
+pub async fn watch_with<A, R, F>(
+    probes: impl FnOnce(PulsarBuilder<Oss>) -> PulsarBuilder<Oss>,
+    args: A,
+    f: F,
+) -> anyhow::Result<Watched<R>>
+where
+    A: Serialize + DeserializeOwned,
+    R: Serialize + DeserializeOwned + Send + 'static,
+    F: Fn(A) -> R,
+{
     let helper = Helper::spawn(args, f)?;
-    let daemon = TestDaemon::start().await?;
+    let daemon =
+        TestDaemon::start_with(|_| {}, |pulsar| probes(pulsar.probe(ProcessProbe))).await?;
     let pid = helper.pid();
     let result = helper.finish().await?;
     let recording = daemon.stop_after_exit(pid).await?;

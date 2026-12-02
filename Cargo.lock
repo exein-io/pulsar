@@ -2695,6 +2695,7 @@ dependencies = [
  "aya",
  "bpf-common",
  "bpf-filtering",
+ "dns-parser",
  "linux-raw-sys",
  "log",
  "nix",
@@ -2775,9 +2776,11 @@ version = "0.11.0-alpha.1"
 dependencies = [
  "anyhow",
  "bpf-filtering",
+ "linux-raw-sys",
  "nix",
  "pulsar-next-core",
  "pulsar-next-test-suite-harness",
+ "serde",
 ]
 
 [[package]]

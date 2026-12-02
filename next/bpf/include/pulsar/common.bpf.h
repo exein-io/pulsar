@@ -88,3 +88,20 @@ const volatile int LINUX_KERNEL_VERSION;
     return 0;                                                                  \
   }
 #endif
+
+// PULSAR_LSM_HOOK for a hook that returns void: there is no earlier verdict
+// to pass on. The kprobe fallback is still `security_<hook_point>`, so a hook
+// whose function is named otherwise needs its programs written by hand.
+#ifdef FEATURE_LSM
+#define PULSAR_LSM_HOOK_VOID(hook_point, args...)                              \
+  static __always_inline void on_##hook_point(void *ctx, TYPED_ARGS(args));    \
+                                                                               \
+  SEC("lsm/" #hook_point)                                                      \
+  int BPF_PROG(hook_point, TYPED_ARGS(args)) {                                 \
+    on_##hook_point(ctx, UNTYPED_ARGS(args));                                  \
+    return 0;                                                                  \
+  }
+#else
+#define PULSAR_LSM_HOOK_VOID(hook_point, args...)                              \
+  PULSAR_LSM_HOOK(hook_point, args)
+#endif

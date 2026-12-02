@@ -6,7 +6,11 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use bpf_filtering::config::Config as FilteringConfig;
 use pulsar_next_bpf::loader::{DEFAULT_PIN_DIR, LoaderConfig, LogLevel, default_ring_size};
-use pulsar_next_core::{CoreConfig, Schema, daemon::PulsarBuilder, probe::ProcessProbe};
+use pulsar_next_core::{
+    CoreConfig, Schema,
+    daemon::PulsarBuilder,
+    probe::{FileProbe, NetworkProbe, ProcessProbe},
+};
 use pulsar_next_rules_engine::RulesDetector;
 use pulsar_next_threat_logger::ThreatLogger;
 use serde::Deserialize;
@@ -44,11 +48,20 @@ impl Default for DaemonConfig {
 pub struct Modules {
     #[serde(rename = "process-monitor")]
     pub process_monitor: Module<FilteringConfig>,
+    /// `elf_check` of the current daemon isn't supported: no `ElfOpened`.
+    #[serde(rename = "file-system-monitor")]
+    pub file_system_monitor: Module<NoConfig>,
+    #[serde(rename = "network-monitor")]
+    pub network_monitor: Module<NoConfig>,
     #[serde(rename = "rules-engine")]
     pub rules_engine: Module<pulsar_next_rules_engine::Config>,
     #[serde(rename = "threat-logger")]
     pub threat_logger: Module<pulsar_next_threat_logger::Config>,
 }
+
+/// The configuration of a module that has none.
+#[derive(Default, Deserialize)]
+pub struct NoConfig {}
 
 #[derive(Deserialize)]
 pub struct Module<C> {
@@ -90,6 +103,7 @@ impl Config {
                 pin_dir: self.daemon.pin_dir.clone(),
                 ring_size: self.daemon.ring_size.unwrap_or_else(default_ring_size),
                 log_level,
+                ..LoaderConfig::default()
             },
             filtering: self.module.process_monitor.config.clone(),
             ..CoreConfig::default()
@@ -107,6 +121,12 @@ impl<S: Schema> OssDefaults for PulsarBuilder<S> {
         let modules = &config.module;
         if modules.process_monitor.enabled {
             self = self.probe(ProcessProbe);
+        }
+        if modules.file_system_monitor.enabled {
+            self = self.probe(FileProbe);
+        }
+        if modules.network_monitor.enabled {
+            self = self.probe(NetworkProbe);
         }
         if modules.rules_engine.enabled {
             self = self.detector(RulesDetector::<S>::new(&modules.rules_engine.config)?);

@@ -38,6 +38,11 @@
 // Once PULSAR_SCRATCH succeeded, exactly one of PULSAR_OUTPUT and
 // pulsar_scratch_release must follow; nothing checks it.
 //
+// The subject of a record is a task: usually the current one, the child for a
+// fork. Where no task is the subject, as for a packet, PULSAR_RESERVE_SUBJECT
+// and PULSAR_SCRATCH_SUBJECT take a `struct pulsar_subject` instead, or NULL
+// for an unattributed record.
+//
 // Every record that could not be written is counted by pulsar_count_lost.
 // That is the one place where load shedding would go.
 #pragma once
@@ -120,15 +125,32 @@ pulsar_header_fill(struct pulsar_record_header *header, __u16 kind,
   pulsar_subject_fill(&header->subject, task);
 }
 
+// pulsar_header_fill with the subject copied from @subject. NULL leaves the
+// subject zeroed and flags the record PULSAR_F_UNATTRIBUTED.
+static __always_inline void
+pulsar_header_fill_subject(struct pulsar_record_header *header, __u16 kind,
+                           const struct pulsar_subject *subject) {
+  header->producer = (__u16)PULSAR_PRODUCER_ID;
+  header->kind = kind;
+  header->timestamp = bpf_ktime_get_boot_ns();
+  if (subject)
+    header->subject = *subject;
+  else
+    header->flags |= PULSAR_F_UNATTRIBUTED;
+}
+
 // --------------------------- Fixed-size records ---------------------------
 
 #define PULSAR_RESERVE(type, kind, task)                                       \
   ((type *)pulsar_reserve(sizeof(type), kind, task))
 
-// Reserves @size bytes in the ring and fills the record header for @task.
+#define PULSAR_RESERVE_SUBJECT(type, kind, subject)                            \
+  ((type *)pulsar_reserve_subject(sizeof(type), kind, subject))
+
+// Reserves @size bytes in the ring, zeroed, with `size` and `lost` written.
 // @size must be a compile-time constant.
-static __always_inline void *pulsar_reserve(__u32 size, __u16 kind,
-                                            struct task_struct *task) {
+static __always_inline struct pulsar_record_header *
+pulsar_reserve_bytes(__u32 size) {
   struct pulsar_record_header *header =
       bpf_ringbuf_reserve(&pulsar_events, size, 0);
   if (!header) {
@@ -140,7 +162,25 @@ static __always_inline void *pulsar_reserve(__u32 size, __u16 kind,
   __builtin_memset(header, 0, size);
   header->size = size;
   header->lost = pulsar_lost_snapshot();
-  pulsar_header_fill(header, kind, task);
+  return header;
+}
+
+// Reserves @size bytes in the ring and fills the record header for @task.
+static __always_inline void *pulsar_reserve(__u32 size, __u16 kind,
+                                            struct task_struct *task) {
+  struct pulsar_record_header *header = pulsar_reserve_bytes(size);
+  if (header)
+    pulsar_header_fill(header, kind, task);
+  return header;
+}
+
+// Reserves @size bytes in the ring and fills the record header for @subject.
+static __always_inline void *
+pulsar_reserve_subject(__u32 size, __u16 kind,
+                       const struct pulsar_subject *subject) {
+  struct pulsar_record_header *header = pulsar_reserve_bytes(size);
+  if (header)
+    pulsar_header_fill_subject(header, kind, subject);
   return header;
 }
 
@@ -267,11 +307,15 @@ static __always_inline int pulsar_scratch_acquire(void) {
   ((type *)pulsar_scratch_init(__builtin_offsetof(type, buffer.data), kind,    \
                                task))
 
-// Takes a scratch slot and fills the record header for @task. The first
-// @zeroed bytes (header, body and buffer length) are zeroed. The buffer's
-// bytes are not: they still hold whatever the previous record left there.
-static __always_inline void *pulsar_scratch_init(__u32 zeroed, __u16 kind,
-                                                 struct task_struct *task) {
+#define PULSAR_SCRATCH_SUBJECT(type, kind, subject)                            \
+  ((type *)pulsar_scratch_init_subject(__builtin_offsetof(type, buffer.data),  \
+                                       kind, subject))
+
+// Takes a scratch slot. The first @zeroed bytes (header, body and buffer
+// length) are zeroed. The buffer's bytes are not: they still hold whatever
+// the previous record left there.
+static __always_inline struct pulsar_record_header *
+pulsar_scratch_take(__u32 zeroed) {
   int nesting_level = pulsar_scratch_acquire();
   if (nesting_level < 0) {
     pulsar_count_lost();
@@ -286,8 +330,26 @@ static __always_inline void *pulsar_scratch_init(__u32 zeroed, __u16 kind,
     return NULL;
   }
   __builtin_memset(slot, 0, zeroed);
-  pulsar_header_fill((struct pulsar_record_header *)slot, kind, task);
-  return slot;
+  return (struct pulsar_record_header *)slot;
+}
+
+// Takes a scratch slot and fills the record header for @task.
+static __always_inline void *pulsar_scratch_init(__u32 zeroed, __u16 kind,
+                                                 struct task_struct *task) {
+  struct pulsar_record_header *header = pulsar_scratch_take(zeroed);
+  if (header)
+    pulsar_header_fill(header, kind, task);
+  return header;
+}
+
+// Takes a scratch slot and fills the record header for @subject.
+static __always_inline void *
+pulsar_scratch_init_subject(__u32 zeroed, __u16 kind,
+                            const struct pulsar_subject *subject) {
+  struct pulsar_record_header *header = pulsar_scratch_take(zeroed);
+  if (header)
+    pulsar_header_fill_subject(header, kind, subject);
+  return header;
 }
 
 #define PULSAR_OUTPUT(record)                                                  \

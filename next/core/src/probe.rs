@@ -1,5 +1,11 @@
 //! Probes: a kernel object and the decoder of its records.
 
+mod file;
+mod network;
+
+pub use file::FileProbe;
+pub use network::NetworkProbe;
+
 use pulsar_next_bpf::{
     loader::ProbeSpec,
     process::{self, ProcessRecord},

@@ -3,10 +3,17 @@
 //!
 //! Loading the probes needs root, so run it as root or in a VM (`vm.sh`).
 
+mod file;
+mod network;
 mod process;
 
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    pulsar_next_test_suite_harness::run(process::tests)
+    pulsar_next_test_suite_harness::run(|| {
+        [process::tests(), file::tests(), network::tests()]
+            .into_iter()
+            .flatten()
+            .collect()
+    })
 }

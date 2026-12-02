@@ -36,10 +36,10 @@ The crate in folder `core` is the package `pulsar-next-core`, with its root in `
 
 Not all modules were ported, as I wanted to have minimal working structure showcasing the new architecture.
 
-- File and network probes, and with them attributing network events to the socket owner (#418).
-- Desktop and SMTP notifiers, the HTTP API and container details.
-- Checks on kernel 5.10 and with clang 18.
+- Desktop and SMTP notifiers, the HTTP API, container details and ELF detection (`ElfOpened`).
+- Checks with clang 18.
 - Seeding the interest map at start has a gap for processes forked meanwhile.
+- Sockets that existed before start have no owner until a process uses them, so their packets are unattributed.
 
 ## Open questions
 

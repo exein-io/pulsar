@@ -11,7 +11,7 @@ use std::{
 
 use aya::{
     Btf, Ebpf, EbpfError, EbpfLoader,
-    programs::{KProbe, Lsm, RawTracePoint},
+    programs::{CgroupAttachMode, CgroupSkb, CgroupSkbAttachType, KProbe, Lsm, RawTracePoint},
     util::{KernelVersion, online_cpus},
 };
 use bpf_feature_autodetect::autodetect_features;
@@ -27,6 +27,9 @@ use crate::{
 };
 
 pub const DEFAULT_PIN_DIR: &str = "/sys/fs/bpf/pulsar-next/v1";
+
+/// Where cgroup v2 is usually mounted.
+pub const DEFAULT_CGROUP_ROOT: &str = "/sys/fs/cgroup";
 
 /// What [`Loader`] needs to load and attach a probe.
 pub struct ProbeSpec {
@@ -47,12 +50,20 @@ pub enum Attach {
     Kprobe(&'static str),
     /// Program named like the LSM hook.
     Lsm(&'static str),
+    /// Program run on packets leaving sockets of the root cgroup.
+    CgroupSkbEgress(&'static str),
+    /// Program run on packets reaching sockets of the root cgroup.
+    CgroupSkbIngress(&'static str),
 }
 
 impl Attach {
     fn program(&self) -> &'static str {
         match self {
-            Attach::RawTracePoint(name) | Attach::Kprobe(name) | Attach::Lsm(name) => name,
+            Attach::RawTracePoint(name)
+            | Attach::Kprobe(name)
+            | Attach::Lsm(name)
+            | Attach::CgroupSkbEgress(name)
+            | Attach::CgroupSkbIngress(name) => name,
         }
     }
 }
@@ -72,6 +83,8 @@ pub struct LoaderConfig {
     /// page size.
     pub ring_size: u32,
     pub log_level: LogLevel,
+    /// The root of cgroup v2, where packet programs are attached.
+    pub cgroup_root: PathBuf,
 }
 
 impl Default for LoaderConfig {
@@ -80,6 +93,7 @@ impl Default for LoaderConfig {
             pin_dir: PathBuf::from(DEFAULT_PIN_DIR),
             ring_size: default_ring_size(),
             log_level: LogLevel::Error,
+            cgroup_root: PathBuf::from(DEFAULT_CGROUP_ROOT),
         }
     }
 }
@@ -129,6 +143,13 @@ pub enum LoadError {
     ProgramNotFound {
         probe: &'static str,
         program: &'static str,
+    },
+    #[error("{probe}: opening the cgroup {path}")]
+    Cgroup {
+        probe: &'static str,
+        path: PathBuf,
+        #[source]
+        source: io::Error,
     },
     #[error("{probe}: attaching {attach:?}")]
     Attach {
@@ -262,6 +283,26 @@ impl Loader {
                     let program: &mut Lsm = program.try_into().map_err(failed)?;
                     program.load(hook, &self.btf).map_err(failed)?;
                     program.attach().map_err(failed)?;
+                }
+                Attach::CgroupSkbEgress(_) | Attach::CgroupSkbIngress(_) => {
+                    let attach_type = match attach {
+                        Attach::CgroupSkbEgress(_) => CgroupSkbAttachType::Egress,
+                        _ => CgroupSkbAttachType::Ingress,
+                    };
+                    let path = &self.config.cgroup_root;
+                    let cgroup = fs::File::open(path).map_err(|source| LoadError::Cgroup {
+                        probe: name,
+                        path: path.clone(),
+                        source,
+                    })?;
+                    let program: &mut CgroupSkb = program.try_into().map_err(failed)?;
+                    program.load().map_err(failed)?;
+                    // From 5.7 aya attaches with a link, which takes no
+                    // flags and leaves room for other programs, such as
+                    // another Pulsar's. `Single` is no flags.
+                    program
+                        .attach(cgroup, attach_type, CgroupAttachMode::Single)
+                        .map_err(failed)?;
                 }
             }
         }

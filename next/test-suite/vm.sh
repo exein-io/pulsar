@@ -5,7 +5,8 @@
 #   next/test-suite/vm.sh <kernel image> [test-suite-next arguments]
 #
 # The kernel needs BTF and BPF LSM. Kernel parameters with a `=`, such as
-# RUST_LOG=debug, can be added with KERNEL_ARGS.
+# RUST_LOG=debug, can be added with KERNEL_ARGS. KERNEL_ARGS=lsm=capability
+# leaves BPF LSM out, so the probes run their kprobe fallbacks.
 set -euo pipefail
 
 kernel=$1
