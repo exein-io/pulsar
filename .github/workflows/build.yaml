@@ -79,3 +79,30 @@ jobs:
 
       - name: Unit tests
         run: cross test --locked --target=${{ matrix.platform.target }} --workspace --all-targets ${{ matrix.platform.args }}
+
+  # The cross images ship OpenSSL 3.0, which has no ML-KEM, so the gnu jobs above
+  # skip the X25519MLKEM768 check. The runner's system OpenSSL is 3.5 or newer.
+  smtp-tls-openssl:
+    name: SMTP TLS (OpenSSL)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Code checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Install Rust toolchain (pinned by rust-toolchain.toml)
+        run: rustup toolchain install
+
+      # .cargo/config.toml links with clang and lld, and bpf-builder runs `clang` and
+      # `llvm-strip` for the eBPF objects in the dependency tree
+      - name: Install LLVM toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-20 lld-20 llvm-20
+          echo /usr/lib/llvm-20/bin >> "$GITHUB_PATH"
+
+      - name: System OpenSSL
+        run: cargo test --locked -p smtp-notifier --test tls
+
+      - name: Vendored OpenSSL
+        run: cargo test --locked -p smtp-notifier --features openssl-vendored --test tls
