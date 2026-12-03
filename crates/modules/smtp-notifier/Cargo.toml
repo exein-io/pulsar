@@ -17,6 +17,9 @@ lettre = { workspace = true, features = [
     "serde",
 ] }
 openssl = { workspace = true, optional = true }
+# Not used directly: enables `prefer-post-quantum` on lettre's rustls, which has
+# no lettre feature, so X25519MLKEM768 is offered first
+rustls = { workspace = true, optional = true, features = ["prefer-post-quantum"] }
 serde = { workspace = true, features = ["derive"] }
 leon = { workspace = true }
 nix = { workspace = true }
@@ -26,8 +29,15 @@ rand = { workspace = true }
 [features]
 default = ["openssl"]
 tls-openssl = ["openssl", "lettre/tokio1-native-tls"]
-tls-rustls = ["lettre/tokio1-rustls-tls"]
+tls-rustls = [
+    "lettre/tokio1-rustls",
+    "lettre/aws-lc-rs",
+    "lettre/webpki-roots",
+    "dep:rustls",
+]
 openssl-vendored = ["openssl?/vendored"]
 
 [dev-dependencies]
+rcgen = { workspace = true }
+tokio = { workspace = true }
 toml = { workspace = true }

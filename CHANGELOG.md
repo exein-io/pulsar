@@ -46,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **BREAKING**: `nut` upgraded to 0.1.6 without its CLI dependencies, reading a corrupted podman boltdb database returns `ContainerError::BoltDB` instead of panicking or crashing
 - `gethostname` replaced by `nix::unistd::gethostname` and `futures` by `futures-util`
 - ci: re-enable the `cargo audit` workflow, update all actions and cache both the Rust build artifacts and the `cross` installation
+- `tls-rustls` builds use the aws-lc-rs crypto provider instead of `ring`, `smtp-notifier` offers the hybrid post-quantum key exchange X25519MLKEM768 first
 
 ### Added
 
