@@ -104,3 +104,38 @@ async fn offers_x25519mlkem768_first() {
     assert_eq!(handshake.offered.first(), Some(&NamedGroup::X25519MLKEM768));
     assert_eq!(handshake.negotiated, Some(NamedGroup::X25519MLKEM768));
 }
+
+/// musl 1.2.5 can start a riscv64 thread with its stack 8 bytes off a 16-byte boundary, and
+/// GCC-built aws-lc then corrupts its ML-KEM stack frames (see Cross.toml). Whether a thread
+/// starts misaligned depends on the binary's TLS size, so this test sets up such a stack itself.
+#[cfg(all(target_arch = "riscv64", target_env = "musl"))]
+#[test]
+fn x25519mlkem768_survives_a_misaligned_stack() {
+    extern "C" fn exchange() {
+        for _ in 0..50 {
+            let group = aws_lc_rs::kx_group::X25519MLKEM768;
+            let client = group.start().unwrap();
+            let server = group.start_and_complete(client.pub_key()).unwrap();
+            let secret = client.complete(&server.pub_key).unwrap();
+            assert_eq!(secret.secret_bytes(), server.secret.secret_bytes());
+        }
+    }
+
+    // `andi` rounds sp down to a 16-byte boundary and `addi` moves it 8 bytes below, which is
+    // the stack a misaligned thread has. s2 is callee-saved, so it still holds the original sp
+    // when `exchange` returns.
+    // SAFETY: sp is restored before the block ends, and `clobber_abi("C")` declares the
+    // registers that the `extern "C"` call may change.
+    unsafe {
+        std::arch::asm!(
+            "mv s2, sp",
+            "andi sp, sp, -16",
+            "addi sp, sp, -8",
+            "call {exchange}",
+            "mv sp, s2",
+            exchange = sym exchange,
+            out("s2") _,
+            clobber_abi("C"),
+        );
+    }
+}
