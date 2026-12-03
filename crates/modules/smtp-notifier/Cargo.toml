@@ -39,5 +39,8 @@ openssl-vendored = ["openssl?/vendored"]
 
 [dev-dependencies]
 rcgen = { workspace = true }
+# The test server. No `prefer-post-quantum` here: the test checks that the build
+# enables it, and dev-dependency features are unified into the test build.
+rustls = { workspace = true, features = ["aws-lc-rs", "std"] }
 tokio = { workspace = true }
 toml = { workspace = true }
