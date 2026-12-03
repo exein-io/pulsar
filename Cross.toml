@@ -42,3 +42,15 @@ pre-build = [
     "clang --version",
     "llvm-strip --version",
 ]
+
+# aws-lc puts 32-byte-aligned buffers on the stack. GCC places them assuming a
+# 16-byte-aligned stack, but the riscv64 `__clone` in musl 1.2.5 (fixed in
+# 1.2.6) doesn't align the stack it is given. musl places that stack below the
+# thread's TLS, so depending on the binary's TLS size, threads other than the
+# main one start 8 bytes off and the buffers overlap neighbouring stack slots.
+# clang realigns the stack inside each such function.
+[target.riscv64gc-unknown-linux-musl.env]
+passthrough = [
+    "AWS_LC_SYS_CC_riscv64gc_unknown_linux_musl=clang",
+    "AWS_LC_SYS_CFLAGS_riscv64gc_unknown_linux_musl=--target=riscv64-unknown-linux-musl --sysroot=/x-tools/riscv64-unknown-linux-musl/riscv64-unknown-linux-musl/sysroot",
+]
