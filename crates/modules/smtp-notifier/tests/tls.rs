@@ -1,6 +1,6 @@
-//! The TLS client that lettre builds with the `tls-rustls` feature.
+//! The TLS client that lettre builds: rustls with the `tls-rustls` feature, OpenSSL otherwise.
 
-#![cfg(feature = "tls-rustls")]
+#![cfg(any(feature = "tls-rustls", feature = "openssl"))]
 
 use std::{net::TcpListener, sync::Arc, thread, time::Duration};
 
@@ -15,6 +15,11 @@ use rustls::{
     pki_types::{CertificateDer, PrivatePkcs8KeyDer},
     server::Acceptor,
 };
+
+/// OpenSSL 3.5.0, the first release with ML-KEM, as `openssl::version::number` encodes it:
+/// 0xMNN00PP0 for major M, minor NN and patch PP.
+#[cfg(not(feature = "tls-rustls"))]
+const OPENSSL_3_5: i64 = 0x3050_0000;
 
 /// What the server saw in the handshake.
 #[derive(Debug)]
@@ -77,6 +82,19 @@ fn start_server(
 
 #[tokio::test]
 async fn offers_x25519mlkem768_first() {
+    // A system OpenSSL is linked dynamically, so the library on the target decides, not the one
+    // in the build environment: warn and skip. Written to the stderr handle, because the test
+    // harness hides `eprintln!` of passing tests.
+    #[cfg(not(feature = "tls-rustls"))]
+    if openssl::version::number() < OPENSSL_3_5 {
+        use std::io::Write;
+        let _ = writeln!(
+            std::io::stderr(),
+            "warning: {} has no ML-KEM, X25519MLKEM768 not checked",
+            openssl::version::version()
+        );
+        return;
+    }
     let CertifiedKey { cert, signing_key } =
         rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
     let (port, server) = start_server(
