@@ -12,10 +12,11 @@ pub type TestResult = anyhow::Result<Outcome>;
 /// What a test that ran found.
 pub struct Outcome {
     pub verdict: Verdict,
-    /// Records lost or invalid while the test ran. Any of them makes the test
-    /// fail as incomplete, whatever the verdict, since the verdict was found
-    /// on incomplete events. The verdict is still reported.
+    /// Records lost, shed or invalid while the test ran. Any of them makes
+    /// the test fail as incomplete, whatever the verdict, since the verdict
+    /// was found on incomplete events. The verdict is still reported.
     pub lost: u64,
+    pub shed: u64,
     pub invalid: u64,
 }
 
@@ -62,18 +63,20 @@ impl Test {
         let Outcome {
             verdict,
             lost,
+            shed,
             invalid,
         } = runtime
             .block_on((self.run)())
             .map_err(|err| format!("broken: {err:#}"))?;
-        if lost > 0 || invalid > 0 {
+        if lost > 0 || shed > 0 || invalid > 0 {
             let checks = match verdict {
                 Verdict::Passed => "the checks passed".to_owned(),
                 Verdict::Failed(report) => format!("the checks failed:\n{report}"),
             };
-            return Err(
-                format!("incomplete: {lost} records lost, {invalid} invalid; {checks}").into(),
-            );
+            return Err(format!(
+                "incomplete: {lost} records lost, {shed} shed, {invalid} invalid; {checks}"
+            )
+            .into());
         }
         match (verdict, self.expected_failure) {
             (Verdict::Passed, None) => Ok(()),

@@ -7,6 +7,7 @@ use std::{
     os::unix::ffi::OsStringExt,
     pin::Pin,
     sync::Arc,
+    time::Duration,
 };
 
 use anyhow::Context;
@@ -16,10 +17,10 @@ use bpf_filtering::{
 };
 use pulsar_next_bpf::{
     loader::{LoadedProbe, Loader, LoaderConfig},
-    ring::Ring,
+    ring::{LossCounters, Ring, Shed},
 };
 use tokio::{
-    sync::{broadcast, mpsc},
+    sync::{broadcast, mpsc, oneshot},
     task::JoinHandle,
 };
 
@@ -31,6 +32,9 @@ use crate::{
     table::TableConfig,
     threat::Threat,
 };
+
+/// How often the records shed by the probes are counted into the stream.
+const SHED_COUNT_PERIOD: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Debug)]
 pub struct CoreConfig {
@@ -134,7 +138,10 @@ impl<S: Schema> PulsarBuilder<S> {
 
         let (inputs, inputs_rx) = mpsc::channel(config.input_queue);
         let ring = Ring::open(loader.pin_dir())?;
+        let counters = LossCounters::open(loader.pin_dir())?;
         let ingest = tokio::spawn(ring.run(inputs.clone()));
+        let (stop_shed, stop) = oneshot::channel();
+        let shed = tokio::spawn(count_shed(counters, inputs.clone(), stop));
         let processor = tokio::spawn(processor.run(inputs_rx, threats.clone()));
 
         let lifecycle_object = loaded
@@ -168,10 +175,51 @@ impl<S: Schema> PulsarBuilder<S> {
             _rules: rules,
             objects: loaded.into_iter().map(|(object, _)| object).collect(),
             ingest,
+            shed,
+            stop_shed,
             processor,
             reporters,
             tap,
         })
+    }
+}
+
+/// Sends the records shed since the last count into the stream, every
+/// [`SHED_COUNT_PERIOD`] and once more when `stop` completes.
+async fn count_shed(
+    counters: LossCounters,
+    inputs: mpsc::Sender<Input>,
+    mut stop: oneshot::Receiver<()>,
+) {
+    let mut counted = Shed::default();
+    let mut period = tokio::time::interval(SHED_COUNT_PERIOD);
+    loop {
+        let stopping = tokio::select! {
+            _ = period.tick() => false,
+            _ = &mut stop => true,
+        };
+        let shed = match counters.shed() {
+            Ok(shed) => shed,
+            Err(err) => {
+                log::warn!("reading the counts of shed records: {err}");
+                return;
+            }
+        };
+        if shed != counted {
+            let new = shed.since(&counted);
+            counted = shed;
+            log::warn!(
+                "the ring is filling up: {} control and {} bulk records shed",
+                new.control,
+                new.bulk
+            );
+            if inputs.send(Input::Shed(new)).await.is_err() {
+                return;
+            }
+        }
+        if stopping {
+            return;
+        }
     }
 }
 
@@ -222,6 +270,8 @@ pub struct Running<S: Schema> {
     _rules: Option<RuleMap>,
     objects: Vec<LoadedProbe>,
     ingest: JoinHandle<std::io::Result<()>>,
+    shed: JoinHandle<()>,
+    stop_shed: oneshot::Sender<()>,
     processor: JoinHandle<Stats>,
     reporters: Vec<JoinHandle<()>>,
     tap: broadcast::Sender<Tapped<S>>,
@@ -245,13 +295,16 @@ impl<S: Schema> Running<S> {
             loader,
             objects,
             mut ingest,
+            shed,
+            stop_shed,
             mut processor,
             reporters,
             ..
         } = self;
         // Neither task ends by itself unless something failed: the reader
-        // holds the processor's only input, so it ends when reading fails or
-        // the processor is gone, and the processor only when it panics.
+        // ends when reading fails or the processor is gone, and the processor,
+        // whose inputs are held by the reader and the shed counter, only when
+        // it panics.
         let mut read = None;
         let mut processed = None;
         tokio::select! {
@@ -260,6 +313,11 @@ impl<S: Schema> Running<S> {
             result = &mut processor => processed = Some(result),
         }
         drop(objects);
+        // No probe sheds any more: the last count is final.
+        stop_shed.send(()).ok();
+        if let Err(err) = shed.await {
+            log::warn!("counting shed records: {err}");
+        }
         // Reading stops; the processor drains its queue and returns.
         let read = match read {
             Some(read) => read,

@@ -1,8 +1,8 @@
 //! Reading the shared ring and its loss counters.
 
-use std::{io, path::Path};
+use std::{io, ops::AddAssign, path::Path};
 
-use aya::maps::{Array, Map, MapData, MapError, RingBuf};
+use aya::maps::{Array, Map, MapData, MapError, PerCpuArray, RingBuf};
 use tokio::{
     io::{Interest, unix::AsyncFd},
     sync::mpsc,
@@ -10,12 +10,13 @@ use tokio::{
 
 use crate::{
     ProducerId,
-    abi::{PULSAR_LOST_TOTAL, pulsar_record_header},
+    abi::{PULSAR_CLASS_BULK, PULSAR_CLASS_CONTROL, PULSAR_LOST_TOTAL, pulsar_record_header},
     record::{DecodeError, RecordView},
 };
 
 pub const RING_MAP: &str = "pulsar_events";
 pub const LOST_MAP: &str = "pulsar_lost";
+pub const SHED_MAP: &str = "pulsar_shed";
 
 /// One record, copied out of the ring.
 pub struct Record(Box<[u8]>);
@@ -67,27 +68,71 @@ impl Ring {
     }
 }
 
-/// How many records the probes failed to write, in total and per producer.
+/// How many records the probes failed to write, in total and per producer,
+/// and how many they shed, per class.
 pub struct LossCounters {
-    map: Array<MapData, u64>,
+    lost: Array<MapData, u64>,
+    shed: PerCpuArray<MapData, u64>,
 }
 
 impl LossCounters {
     /// Opens the counters pinned in `pin_dir`; at least one object must be
     /// loaded.
     pub fn open(pin_dir: &Path) -> Result<Self, MapError> {
-        let map = Map::from_map_data(MapData::from_pin(pin_dir.join(LOST_MAP))?)?;
+        let open = |name| -> Result<Map, MapError> {
+            Map::from_map_data(MapData::from_pin(pin_dir.join(name))?)
+        };
         Ok(Self {
-            map: Array::try_from(map)?,
+            lost: Array::try_from(open(LOST_MAP)?)?,
+            shed: PerCpuArray::try_from(open(SHED_MAP)?)?,
         })
     }
 
     pub fn total(&self) -> Result<u64, MapError> {
-        self.map.get(&PULSAR_LOST_TOTAL, 0)
+        self.lost.get(&PULSAR_LOST_TOTAL, 0)
     }
 
     pub fn of(&self, producer: ProducerId) -> Result<u64, MapError> {
-        self.map.get(&(PULSAR_LOST_TOTAL + 1 + producer.0), 0)
+        self.lost.get(&(PULSAR_LOST_TOTAL + 1 + producer.0), 0)
+    }
+
+    pub fn shed(&self) -> Result<Shed, MapError> {
+        let class = |class| -> Result<u64, MapError> { Ok(self.shed.get(&class, 0)?.iter().sum()) };
+        Ok(Shed {
+            control: class(PULSAR_CLASS_CONTROL)?,
+            bulk: class(PULSAR_CLASS_BULK)?,
+        })
+    }
+}
+
+/// Records the probes shed, per class. Lifecycle records are never shed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Shed {
+    /// File operations, connections and the records of extensions.
+    pub control: u64,
+    /// Packets.
+    pub bulk: u64,
+}
+
+impl Shed {
+    pub fn total(&self) -> u64 {
+        self.control + self.bulk
+    }
+
+    /// The records shed since `earlier`, an earlier reading of the same
+    /// counters.
+    pub fn since(&self, earlier: &Shed) -> Shed {
+        Shed {
+            control: self.control.saturating_sub(earlier.control),
+            bulk: self.bulk.saturating_sub(earlier.bulk),
+        }
+    }
+}
+
+impl AddAssign for Shed {
+    fn add_assign(&mut self, other: Shed) {
+        self.control += other.control;
+        self.bulk += other.bulk;
     }
 }
 

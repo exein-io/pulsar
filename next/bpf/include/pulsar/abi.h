@@ -40,6 +40,20 @@
 // header.flags: the subject is unknown and zeroed.
 #define PULSAR_F_UNATTRIBUTED (1u << 0)
 
+// What a record is for. When the ring fills up, the classes that matter least
+// are shed first: their records aren't written, and are counted per class in
+// `pulsar_shed` instead (see pulsar/ring.bpf.h).
+enum pulsar_class {
+  // The process lifecycle, which the process table is built from: never shed.
+  PULSAR_CLASS_LIFECYCLE = 0,
+  // What processes do: file operations, connections, records of extensions.
+  PULSAR_CLASS_CONTROL = 1,
+  // Packets.
+  PULSAR_CLASS_BULK = 2,
+};
+
+#define PULSAR_CLASS_MAX 3
+
 // The process a record is about.
 struct pulsar_subject {
   __u32 tgid;

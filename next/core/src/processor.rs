@@ -9,7 +9,7 @@ use std::{collections::HashMap, future::Future, sync::Arc, time::SystemTime};
 
 use pulsar_next_bpf::{
     ProducerId,
-    ring::{LossCursor, Record},
+    ring::{LossCursor, Record, Shed},
 };
 use tokio::sync::{broadcast, mpsc};
 use uuid::Uuid;
@@ -30,6 +30,9 @@ pub enum Input {
     Record(Record),
     /// Processes read from /proc at start, placed where the reading finished.
     Seed(Vec<SeedProcess>),
+    /// Records the probes shed since the last count, about here in the
+    /// stream: they are counted every second or so.
+    Shed(Shed),
 }
 
 impl From<Record> for Input {
@@ -155,6 +158,8 @@ pub struct Stats {
     pub unknown_producer: u64,
     /// Records lost in the kernel, seen as jumps of the header's counter.
     pub lost: u64,
+    /// Records the probes shed, per class.
+    pub shed: Shed,
     pub threats: u64,
 }
 
@@ -206,6 +211,10 @@ impl<S: Schema> Processor<S> {
         match input {
             Input::Record(record) => self.record(&record, threats),
             Input::Seed(processes) => self.table.seed(processes),
+            Input::Shed(shed) => {
+                self.stats.shed += shed;
+                self.table.note_loss(shed.total());
+            }
         }
     }
 
@@ -239,7 +248,7 @@ impl<S: Schema> Processor<S> {
         let lost = self.cursor.advance(view.header());
         if lost > 0 {
             self.stats.lost += u64::from(lost);
-            self.table.note_loss(lost);
+            self.table.note_loss(u64::from(lost));
         }
         let Some(probe) = self.probes.get(&view.producer()) else {
             self.stats.unknown_producer += 1;

@@ -21,7 +21,10 @@ use thiserror::Error;
 
 use crate::{
     ProducerId,
-    abi::{PULSAR_ABI_VERSION, PULSAR_PRODUCER_MAX},
+    abi::{
+        PULSAR_ABI_VERSION, PULSAR_CLASS_BULK, PULSAR_CLASS_CONTROL, PULSAR_CLASS_LIFECYCLE,
+        PULSAR_CLASS_MAX, PULSAR_PRODUCER_MAX,
+    },
     objects,
     ring::RING_MAP,
 };
@@ -82,6 +85,7 @@ pub struct LoaderConfig {
     /// Size of the shared ring in bytes: a power of two and a multiple of the
     /// page size.
     pub ring_size: u32,
+    pub shed: ShedThresholds,
     pub log_level: LogLevel,
     /// The root of cgroup v2, where packet programs are attached.
     pub cgroup_root: PathBuf,
@@ -92,9 +96,45 @@ impl Default for LoaderConfig {
         Self {
             pin_dir: PathBuf::from(DEFAULT_PIN_DIR),
             ring_size: default_ring_size(),
+            shed: ShedThresholds::default(),
             log_level: LogLevel::Error,
             cgroup_root: PathBuf::from(DEFAULT_CGROUP_ROOT),
         }
+    }
+}
+
+/// When the probes shed records: those of a class are shed while the bytes
+/// waiting in the ring are more than this percentage of its size. Lifecycle
+/// records never are. 100 never sheds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShedThresholds {
+    /// File operations, connections and the records of extensions.
+    pub control: u8,
+    /// Packets.
+    pub bulk: u8,
+}
+
+/// Packets are shed first, from half of the ring, and the rest from three
+/// quarters: the last quarter is left to the lifecycle.
+impl Default for ShedThresholds {
+    fn default() -> Self {
+        Self {
+            control: 75,
+            bulk: 50,
+        }
+    }
+}
+
+impl ShedThresholds {
+    /// `PULSAR_SHED_ABOVE` of ring.bpf.h for a ring of `ring_size` bytes.
+    fn bytes(&self, ring_size: u32) -> [u32; PULSAR_CLASS_MAX as usize] {
+        // Thresholds are at most 100, so the result fits.
+        let above = |percent: u8| (u64::from(ring_size) * u64::from(percent) / 100) as u32;
+        let mut bytes = [0; PULSAR_CLASS_MAX as usize];
+        bytes[PULSAR_CLASS_LIFECYCLE as usize] = ring_size;
+        bytes[PULSAR_CLASS_CONTROL as usize] = above(self.control);
+        bytes[PULSAR_CLASS_BULK as usize] = above(self.bulk);
+        bytes
     }
 }
 
@@ -114,6 +154,8 @@ pub enum LoadError {
     Memlock(#[source] nix::Error),
     #[error("ring size {0} is not a power of two multiple of the page size")]
     RingSize(u32),
+    #[error("shed threshold {0}% is above 100%")]
+    ShedThreshold(u8),
     #[error("preparing the pin directory {path}")]
     PinDir {
         path: PathBuf,
@@ -166,6 +208,8 @@ pub struct Loader {
     features: BpfFeatures,
     btf: Btf,
     kernel_version: u32,
+    /// `PULSAR_SHED_ABOVE` of every object.
+    shed_above: [u32; PULSAR_CLASS_MAX as usize],
     next_producer: u32,
 }
 
@@ -178,6 +222,10 @@ impl Loader {
             .unwrap_or(4096) as u32;
         if !config.ring_size.is_power_of_two() || !config.ring_size.is_multiple_of(page_size) {
             return Err(LoadError::RingSize(config.ring_size));
+        }
+        let ShedThresholds { control, bulk } = config.shed;
+        if let Some(percent) = [control, bulk].into_iter().find(|percent| *percent > 100) {
+            return Err(LoadError::ShedThreshold(percent));
         }
         // Map memory is charged to RLIMIT_MEMLOCK before kernel 5.11.
         setrlimit(Resource::RLIMIT_MEMLOCK, u64::MAX, u64::MAX).map_err(LoadError::Memlock)?;
@@ -192,6 +240,7 @@ impl Loader {
             features: autodetect_features(),
             btf: Btf::from_sys_fs()?,
             kernel_version,
+            shed_above: config.shed.bytes(config.ring_size),
             // 0 is never assigned, so an object loaded some other way stands out.
             next_producer: 1,
             config,
@@ -228,6 +277,7 @@ impl Loader {
             .map_max_entries(RING_MAP, self.config.ring_size)
             .override_global(&stamp, &0u32, true)
             .override_global("PULSAR_PRODUCER_ID", &producer, true)
+            .override_global("PULSAR_SHED_ABOVE", &self.shed_above, true)
             .override_global("log_level", &(self.config.log_level as i32), true)
             .override_global("LINUX_KERNEL_VERSION", &self.kernel_version, true)
             .load(object)
@@ -349,5 +399,40 @@ impl LoadedProbe {
     /// For the maps a probe is configured through.
     pub fn ebpf_mut(&mut self) -> &mut Ebpf {
         &mut self.ebpf
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shed_thresholds_in_bytes() {
+        const RING: u32 = 4096;
+        let bytes = ShedThresholds::default().bytes(RING);
+        assert_eq!(bytes[PULSAR_CLASS_LIFECYCLE as usize], RING);
+        assert_eq!(bytes[PULSAR_CLASS_CONTROL as usize], RING / 4 * 3);
+        assert_eq!(bytes[PULSAR_CLASS_BULK as usize], RING / 2);
+        let never = ShedThresholds {
+            control: 100,
+            bulk: 100,
+        };
+        assert_eq!(never.bytes(RING), [RING; PULSAR_CLASS_MAX as usize]);
+    }
+
+    #[test]
+    fn shed_threshold_above_100_is_refused() {
+        let config = LoaderConfig {
+            ring_size: 1 << 20,
+            shed: ShedThresholds {
+                control: 75,
+                bulk: 101,
+            },
+            ..LoaderConfig::default()
+        };
+        assert!(matches!(
+            Loader::new(config),
+            Err(LoadError::ShedThreshold(101))
+        ));
     }
 }

@@ -13,7 +13,8 @@
 // Fixed-size kinds are written in place in the ring:
 //
 //   struct pulsar_process_exit_record *rec = PULSAR_RESERVE(
-//       struct pulsar_process_exit_record, PULSAR_PROCESS_EXIT, task);
+//       struct pulsar_process_exit_record, PULSAR_CLASS_LIFECYCLE,
+//       PULSAR_PROCESS_EXIT, task);
 //   if (!rec)
 //     return 0;
 //   rec->body.exit_code = ...;
@@ -28,7 +29,8 @@
 //   PULSAR_SCRATCH_TYPE(pulsar_process_exec); // once, at file scope
 //
 //   struct pulsar_process_exec_scratch *rec = PULSAR_SCRATCH(
-//       struct pulsar_process_exec_scratch, PULSAR_PROCESS_EXEC, task);
+//       struct pulsar_process_exec_scratch, PULSAR_CLASS_LIFECYCLE,
+//       PULSAR_PROCESS_EXEC, task);
 //   if (!rec)
 //     return 0;
 //   buffer_index_init(&rec->buffer, &rec->body.filename);
@@ -43,8 +45,12 @@
 // and PULSAR_SCRATCH_SUBJECT take a `struct pulsar_subject` instead, or NULL
 // for an unattributed record.
 //
-// Every record that could not be written is counted by pulsar_count_lost.
-// That is the one place where load shedding would go.
+// Records of a class (enum pulsar_class) are shed while more bytes wait in
+// the ring than the threshold userspace set for the class: PULSAR_RESERVE and
+// PULSAR_SCRATCH return NULL before anything is built, and the record is
+// counted in `pulsar_shed`. Lifecycle records are never shed. Every other
+// record that could not be written is counted by pulsar_count_lost; only
+// those make the `lost` counter of the headers jump.
 #pragma once
 
 #include "vmlinux.h"
@@ -100,6 +106,39 @@ static __always_inline __u32 pulsar_lost_snapshot(void) {
   return total ? (__u32)*total : 0;
 }
 
+// Set by userspace when it loads the object: records of a class are shed
+// while more bytes than this wait in the ring. Indexed by enum pulsar_class;
+// the entry of PULSAR_CLASS_LIFECYCLE is never read.
+const volatile __u32 PULSAR_SHED_ABOVE[PULSAR_CLASS_MAX] = {0};
+
+// Records shed, per class. Per CPU, so that counting stays cheap while a
+// flood is shed.
+struct {
+  __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+  __type(key, __u32);
+  __type(value, __u64);
+  __uint(max_entries, PULSAR_CLASS_MAX);
+  __uint(pinning, LIBBPF_PIN_BY_NAME);
+} pulsar_shed SEC(".maps");
+
+// Whether to shed a record of @class, which is then counted. Lifecycle
+// records don't ask: they are never shed, and asking costs about a map
+// lookup. The answer is a snapshot, as other CPUs write meanwhile: a class
+// can go a few records past its threshold.
+static __always_inline bool pulsar_shed_record(__u32 class) {
+  if (class == PULSAR_CLASS_LIFECYCLE)
+    return false;
+  if (bpf_ringbuf_query(&pulsar_events, BPF_RB_AVAIL_DATA) <=
+      PULSAR_SHED_ABOVE[class])
+    return false;
+  // Atomic although per CPU: a packet's program, in softirq, can interrupt
+  // another program on the same CPU.
+  __u64 *shed = bpf_map_lookup_elem(&pulsar_shed, &class);
+  if (shed)
+    __atomic_fetch_add(shed, 1, __ATOMIC_RELAXED);
+  return true;
+}
+
 // Fills @subject from @task. Not inlined: it runs at every emission site,
 // including the unrolled loop of sched_switch.
 static __noinline void pulsar_subject_fill(struct pulsar_subject *subject,
@@ -141,16 +180,19 @@ pulsar_header_fill_subject(struct pulsar_record_header *header, __u16 kind,
 
 // --------------------------- Fixed-size records ---------------------------
 
-#define PULSAR_RESERVE(type, kind, task)                                       \
-  ((type *)pulsar_reserve(sizeof(type), kind, task))
+#define PULSAR_RESERVE(type, class, kind, task)                                \
+  ((type *)pulsar_reserve(sizeof(type), class, kind, task))
 
-#define PULSAR_RESERVE_SUBJECT(type, kind, subject)                            \
-  ((type *)pulsar_reserve_subject(sizeof(type), kind, subject))
+#define PULSAR_RESERVE_SUBJECT(type, class, kind, subject)                     \
+  ((type *)pulsar_reserve_subject(sizeof(type), class, kind, subject))
 
 // Reserves @size bytes in the ring, zeroed, with `size` and `lost` written.
-// @size must be a compile-time constant.
+// NULL when records of @class are shed, or the ring is full. @size must be a
+// compile-time constant.
 static __always_inline struct pulsar_record_header *
-pulsar_reserve_bytes(__u32 size) {
+pulsar_reserve_bytes(__u32 size, __u32 class) {
+  if (pulsar_shed_record(class))
+    return NULL;
   struct pulsar_record_header *header =
       bpf_ringbuf_reserve(&pulsar_events, size, 0);
   if (!header) {
@@ -166,9 +208,9 @@ pulsar_reserve_bytes(__u32 size) {
 }
 
 // Reserves @size bytes in the ring and fills the record header for @task.
-static __always_inline void *pulsar_reserve(__u32 size, __u16 kind,
+static __always_inline void *pulsar_reserve(__u32 size, __u32 class, __u16 kind,
                                             struct task_struct *task) {
-  struct pulsar_record_header *header = pulsar_reserve_bytes(size);
+  struct pulsar_record_header *header = pulsar_reserve_bytes(size, class);
   if (header)
     pulsar_header_fill(header, kind, task);
   return header;
@@ -176,9 +218,9 @@ static __always_inline void *pulsar_reserve(__u32 size, __u16 kind,
 
 // Reserves @size bytes in the ring and fills the record header for @subject.
 static __always_inline void *
-pulsar_reserve_subject(__u32 size, __u16 kind,
+pulsar_reserve_subject(__u32 size, __u32 class, __u16 kind,
                        const struct pulsar_subject *subject) {
-  struct pulsar_record_header *header = pulsar_reserve_bytes(size);
+  struct pulsar_record_header *header = pulsar_reserve_bytes(size, class);
   if (header)
     pulsar_header_fill_subject(header, kind, subject);
   return header;
@@ -303,19 +345,21 @@ static __always_inline int pulsar_scratch_acquire(void) {
   return old_value;
 }
 
-#define PULSAR_SCRATCH(type, kind, task)                                       \
-  ((type *)pulsar_scratch_init(__builtin_offsetof(type, buffer.data), kind,    \
-                               task))
+#define PULSAR_SCRATCH(type, class, kind, task)                                \
+  ((type *)pulsar_scratch_init(__builtin_offsetof(type, buffer.data), class,   \
+                               kind, task))
 
-#define PULSAR_SCRATCH_SUBJECT(type, kind, subject)                            \
+#define PULSAR_SCRATCH_SUBJECT(type, class, kind, subject)                     \
   ((type *)pulsar_scratch_init_subject(__builtin_offsetof(type, buffer.data),  \
-                                       kind, subject))
+                                       class, kind, subject))
 
-// Takes a scratch slot. The first @zeroed bytes (header, body and buffer
-// length) are zeroed. The buffer's bytes are not: they still hold whatever
-// the previous record left there.
+// Takes a scratch slot, or NULL when records of @class are shed. The first
+// @zeroed bytes (header, body and buffer length) are zeroed. The buffer's
+// bytes are not: they still hold whatever the previous record left there.
 static __always_inline struct pulsar_record_header *
-pulsar_scratch_take(__u32 zeroed) {
+pulsar_scratch_take(__u32 zeroed, __u32 class) {
+  if (pulsar_shed_record(class))
+    return NULL;
   int nesting_level = pulsar_scratch_acquire();
   if (nesting_level < 0) {
     pulsar_count_lost();
@@ -334,9 +378,10 @@ pulsar_scratch_take(__u32 zeroed) {
 }
 
 // Takes a scratch slot and fills the record header for @task.
-static __always_inline void *pulsar_scratch_init(__u32 zeroed, __u16 kind,
+static __always_inline void *pulsar_scratch_init(__u32 zeroed, __u32 class,
+                                                 __u16 kind,
                                                  struct task_struct *task) {
-  struct pulsar_record_header *header = pulsar_scratch_take(zeroed);
+  struct pulsar_record_header *header = pulsar_scratch_take(zeroed, class);
   if (header)
     pulsar_header_fill(header, kind, task);
   return header;
@@ -344,9 +389,9 @@ static __always_inline void *pulsar_scratch_init(__u32 zeroed, __u16 kind,
 
 // Takes a scratch slot and fills the record header for @subject.
 static __always_inline void *
-pulsar_scratch_init_subject(__u32 zeroed, __u16 kind,
+pulsar_scratch_init_subject(__u32 zeroed, __u32 class, __u16 kind,
                             const struct pulsar_subject *subject) {
-  struct pulsar_record_header *header = pulsar_scratch_take(zeroed);
+  struct pulsar_record_header *header = pulsar_scratch_take(zeroed, class);
   if (header)
     pulsar_header_fill_subject(header, kind, subject);
   return header;

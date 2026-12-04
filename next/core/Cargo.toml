@@ -20,6 +20,6 @@ nix = { workspace = true, features = ["time"] }
 pulsar-next-bpf = { workspace = true }
 serde = { workspace = true, features = ["rc"] }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["fs", "macros", "rt", "sync"] }
+tokio = { workspace = true, features = ["fs", "macros", "rt", "sync", "time"] }
 uuid = { workspace = true, features = ["serde", "v7"] }
 validatron = { workspace = true }

@@ -73,6 +73,46 @@ pub fn expect_lost<P>(recording: &Recording<P>) -> Outcome {
     Outcome {
         verdict,
         lost: 0,
+        shed: recording.stats.shed.total(),
+        invalid: recording.stats.invalid,
+    }
+}
+
+/// The classes a test makes the probes shed records of.
+pub struct Shedding {
+    pub control: bool,
+    pub bulk: bool,
+}
+
+/// For a test that makes records get shed: [`expect`], and records must have
+/// been shed of exactly the classes of `shedding`. Shed records don't make
+/// the test incomplete, since they are what it checks; lost ones do.
+pub fn expect_shed<P: PayloadSet>(
+    recording: &Recording<P>,
+    shedding: Shedding,
+    patterns: &[&dyn Pattern<P>],
+) -> Outcome {
+    let shed = recording.stats.shed;
+    let mut wrong = String::new();
+    for (class, expected, count) in [
+        ("control", shedding.control, shed.control),
+        ("bulk", shedding.bulk, shed.bulk),
+    ] {
+        match (expected, count) {
+            (true, 0) => writeln!(wrong, "✗ no {class} record was shed").unwrap(),
+            (false, 1..) => writeln!(wrong, "✗ {count} {class} records were shed").unwrap(),
+            _ => {}
+        }
+    }
+    let verdict = match verdict(&recording.events, patterns) {
+        Verdict::Passed if wrong.is_empty() => Verdict::Passed,
+        Verdict::Passed => Verdict::Failed(wrong),
+        Verdict::Failed(report) => Verdict::Failed(wrong + &report),
+    };
+    Outcome {
+        verdict,
+        lost: recording.stats.lost,
+        shed: 0,
         invalid: recording.stats.invalid,
     }
 }

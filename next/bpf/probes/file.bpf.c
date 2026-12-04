@@ -42,7 +42,8 @@ static __always_inline void emit_path(__u16 kind, struct path *dir,
     return;
   struct path path = make_path(dentry, dir);
   struct pulsar_file_path_scratch *rec =
-      PULSAR_SCRATCH(struct pulsar_file_path_scratch, kind, current_task());
+      PULSAR_SCRATCH(struct pulsar_file_path_scratch, PULSAR_CLASS_CONTROL,
+                     kind, current_task());
   if (!rec)
     return;
   get_path_str(&path, &rec->buffer, &rec->body.path);
@@ -82,8 +83,9 @@ static __always_inline void on_file_open(void *ctx, struct file *file) {
   if (tracker_interesting_tgid(&GLOBAL_INTEREST_MAP) < 0)
     return;
   struct path path = BPF_CORE_READ(file, f_path);
-  struct pulsar_file_opened_scratch *rec = PULSAR_SCRATCH(
-      struct pulsar_file_opened_scratch, PULSAR_FILE_OPENED, current_task());
+  struct pulsar_file_opened_scratch *rec =
+      PULSAR_SCRATCH(struct pulsar_file_opened_scratch, PULSAR_CLASS_CONTROL,
+                     PULSAR_FILE_OPENED, current_task());
   if (!rec)
     return;
   get_path_str(&path, &rec->buffer, &rec->body.filename);
@@ -102,8 +104,9 @@ static __always_inline void on_path_link(void *ctx, struct dentry *old_dentry,
   // A hard link can't cross mounts: the file is on the mount of new_dir.
   struct path source = make_path(new_dentry, new_dir);
   struct path destination = make_path(old_dentry, new_dir);
-  struct pulsar_file_link_scratch *rec = PULSAR_SCRATCH(
-      struct pulsar_file_link_scratch, PULSAR_FILE_LINK, current_task());
+  struct pulsar_file_link_scratch *rec =
+      PULSAR_SCRATCH(struct pulsar_file_link_scratch, PULSAR_CLASS_CONTROL,
+                     PULSAR_FILE_LINK, current_task());
   if (!rec)
     return;
   get_path_str(&source, &rec->buffer, &rec->body.source);
@@ -122,8 +125,9 @@ static __always_inline void on_path_symlink(void *ctx, struct path *dir,
   if (tracker_interesting_tgid(&GLOBAL_INTEREST_MAP) < 0)
     return;
   struct path path = make_path(dentry, dir);
-  struct pulsar_file_link_scratch *rec = PULSAR_SCRATCH(
-      struct pulsar_file_link_scratch, PULSAR_FILE_LINK, current_task());
+  struct pulsar_file_link_scratch *rec =
+      PULSAR_SCRATCH(struct pulsar_file_link_scratch, PULSAR_CLASS_CONTROL,
+                     PULSAR_FILE_LINK, current_task());
   if (!rec)
     return;
   get_path_str(&path, &rec->buffer, &rec->body.source);
@@ -141,8 +145,9 @@ static __always_inline void on_path_rename(struct path *old_dir,
     return;
   struct path source = make_path(old_dentry, old_dir);
   struct path destination = make_path(new_dentry, new_dir);
-  struct pulsar_file_rename_scratch *rec = PULSAR_SCRATCH(
-      struct pulsar_file_rename_scratch, PULSAR_FILE_RENAME, current_task());
+  struct pulsar_file_rename_scratch *rec =
+      PULSAR_SCRATCH(struct pulsar_file_rename_scratch, PULSAR_CLASS_CONTROL,
+                     PULSAR_FILE_RENAME, current_task());
   if (!rec)
     return;
   get_path_str(&source, &rec->buffer, &rec->body.source);

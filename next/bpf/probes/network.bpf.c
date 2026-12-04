@@ -246,8 +246,8 @@ static __always_inline void on_socket_bind(void *ctx, struct socket *sock,
   if (tracker_interesting_tgid(&GLOBAL_INTEREST_MAP) < 0)
     return;
   struct pulsar_network_bind_record *rec =
-      PULSAR_RESERVE(struct pulsar_network_bind_record, PULSAR_NETWORK_BIND,
-                     current_task());
+      PULSAR_RESERVE(struct pulsar_network_bind_record, PULSAR_CLASS_CONTROL,
+                     PULSAR_NETWORK_BIND, current_task());
   if (!rec)
     return;
   rec->body.proto = sock_protocol(sk);
@@ -266,7 +266,7 @@ static __always_inline void on_socket_listen(void *ctx, struct socket *sock,
   if (tracker_interesting_tgid(&GLOBAL_INTEREST_MAP) < 0)
     return;
   struct pulsar_network_listen_record *rec =
-      PULSAR_RESERVE(struct pulsar_network_listen_record,
+      PULSAR_RESERVE(struct pulsar_network_listen_record, PULSAR_CLASS_CONTROL,
                      PULSAR_NETWORK_LISTEN, current_task());
   if (!rec)
     return;
@@ -287,7 +287,7 @@ static __always_inline void on_socket_connect(void *ctx, struct socket *sock,
   if (tracker_interesting_tgid(&GLOBAL_INTEREST_MAP) < 0)
     return;
   struct pulsar_network_connect_record *rec =
-      PULSAR_RESERVE(struct pulsar_network_connect_record,
+      PULSAR_RESERVE(struct pulsar_network_connect_record, PULSAR_CLASS_CONTROL,
                      PULSAR_NETWORK_CONNECT, current_task());
   if (!rec)
     return;
@@ -307,9 +307,9 @@ static __always_inline void on_sock_graft(void *ctx, struct sock *sk,
   own(sk);
   if (tracker_interesting_tgid(&GLOBAL_INTEREST_MAP) < 0)
     return;
-  struct pulsar_network_connection_record *rec =
-      PULSAR_RESERVE(struct pulsar_network_connection_record,
-                     PULSAR_NETWORK_ACCEPT, current_task());
+  struct pulsar_network_connection_record *rec = PULSAR_RESERVE(
+      struct pulsar_network_connection_record, PULSAR_CLASS_CONTROL,
+      PULSAR_NETWORK_ACCEPT, current_task());
   if (!rec)
     return;
   if (!remote_address(&rec->body.source, sk))
@@ -333,8 +333,9 @@ int BPF_PROG(inet_sock_set_state, struct sock *sk, int oldstate,
   struct pulsar_subject *owner = owner_of(sk);
   if (!owner_interesting(owner))
     return 0;
-  struct pulsar_network_connection_record *rec = PULSAR_RESERVE_SUBJECT(
-      struct pulsar_network_connection_record, PULSAR_NETWORK_CLOSE, owner);
+  struct pulsar_network_connection_record *rec =
+      PULSAR_RESERVE_SUBJECT(struct pulsar_network_connection_record,
+                             PULSAR_CLASS_CONTROL, PULSAR_NETWORK_CLOSE, owner);
   if (!rec)
     return 0;
   if (!local_address(&rec->body.source, sk))
@@ -456,7 +457,7 @@ static __always_inline int process_skb(struct __sk_buff *skb, __u16 kind) {
   if (!owner_interesting(owner))
     return CGROUP_SKB_OK;
   struct pulsar_network_message_scratch *rec = PULSAR_SCRATCH_SUBJECT(
-      struct pulsar_network_message_scratch, kind, owner);
+      struct pulsar_network_message_scratch, PULSAR_CLASS_BULK, kind, owner);
   if (!rec)
     return CGROUP_SKB_OK;
   struct pulsar_network_message *msg = &rec->body;

@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use bpf_filtering::config::Config as FilteringConfig;
-use pulsar_next_bpf::loader::{DEFAULT_PIN_DIR, LoaderConfig, LogLevel, default_ring_size};
+use pulsar_next_bpf::loader::{
+    DEFAULT_PIN_DIR, LoaderConfig, LogLevel, ShedThresholds, default_ring_size,
+};
 use pulsar_next_core::{
     CoreConfig, Schema,
     daemon::PulsarBuilder,
@@ -29,15 +31,23 @@ pub struct DaemonConfig {
     pub pin_dir: PathBuf,
     /// Bytes; a power of two. Default: 2 MiB per CPU, between 8 and 128 MiB.
     pub ring_size: Option<u32>,
+    /// Percent of the ring in use above which file operations, connections
+    /// and the records of extensions are shed. Default: 75.
+    pub shed_control_above: u8,
+    /// Percent of the ring in use above which packets are shed. Default: 50.
+    pub shed_bulk_above: u8,
     /// "disabled", "error" or "debug"; probe logs go to trace_pipe.
     pub bpf_log_level: String,
 }
 
 impl Default for DaemonConfig {
     fn default() -> Self {
+        let shed = ShedThresholds::default();
         Self {
             pin_dir: PathBuf::from(DEFAULT_PIN_DIR),
             ring_size: None,
+            shed_control_above: shed.control,
+            shed_bulk_above: shed.bulk,
             bpf_log_level: "error".to_string(),
         }
     }
@@ -102,6 +112,10 @@ impl Config {
             loader: LoaderConfig {
                 pin_dir: self.daemon.pin_dir.clone(),
                 ring_size: self.daemon.ring_size.unwrap_or_else(default_ring_size),
+                shed: ShedThresholds {
+                    control: self.daemon.shed_control_above,
+                    bulk: self.daemon.shed_bulk_above,
+                },
                 log_level,
                 ..LoaderConfig::default()
             },

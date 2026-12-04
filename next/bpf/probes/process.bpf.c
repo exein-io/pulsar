@@ -277,8 +277,9 @@ int BPF_PROG(sched_process_fork, struct task_struct *parent,
   __builtin_memset(&c_id_buf, 0, sizeof(c_id_buf));
   int container_engine = get_container_info(child, &c_id_buf);
 
-  struct pulsar_process_fork_record *rec = PULSAR_RESERVE(
-      struct pulsar_process_fork_record, PULSAR_PROCESS_FORK, child);
+  struct pulsar_process_fork_record *rec =
+      PULSAR_RESERVE(struct pulsar_process_fork_record, PULSAR_CLASS_LIFECYCLE,
+                     PULSAR_PROCESS_FORK, child);
   if (!rec)
     return 0;
   read_namespaces(child, &rec->body.namespaces, &rec->body.missing);
@@ -296,8 +297,9 @@ int BPF_PROG(sched_process_exec, struct task_struct *p, pid_t old_pid,
   __builtin_memset(&c_id_buf, 0, sizeof(c_id_buf));
   int container_engine = get_container_info(p, &c_id_buf);
 
-  struct pulsar_process_exec_scratch *rec = PULSAR_SCRATCH(
-      struct pulsar_process_exec_scratch, PULSAR_PROCESS_EXEC, p);
+  struct pulsar_process_exec_scratch *rec =
+      PULSAR_SCRATCH(struct pulsar_process_exec_scratch, PULSAR_CLASS_LIFECYCLE,
+                     PULSAR_PROCESS_EXEC, p);
   if (!rec)
     return 0;
   rec->body.argc = BPF_CORE_READ(bprm, argc);
@@ -413,7 +415,8 @@ int BPF_PROG(sched_process_exit, struct task_struct *p) {
   }
 
   struct pulsar_process_exit_record *rec =
-      PULSAR_RESERVE(struct pulsar_process_exit_record, PULSAR_PROCESS_EXIT, p);
+      PULSAR_RESERVE(struct pulsar_process_exit_record, PULSAR_CLASS_LIFECYCLE,
+                     PULSAR_PROCESS_EXIT, p);
   if (rec) {
     // NOTE: here we're assuming the exit code is set by the last exiting
     // thread
@@ -440,9 +443,9 @@ static __always_inline long loop_orphan_adopted(u32 i, void *callback_ctx) {
   struct task_struct *orphan = c->pending.orphans[i];
   if (orphan == NULL) // true when we're done
     return LOOP_STOP;
-  struct pulsar_process_change_parent_record *rec =
-      PULSAR_RESERVE(struct pulsar_process_change_parent_record,
-                     PULSAR_PROCESS_CHANGE_PARENT, orphan);
+  struct pulsar_process_change_parent_record *rec = PULSAR_RESERVE(
+      struct pulsar_process_change_parent_record, PULSAR_CLASS_LIFECYCLE,
+      PULSAR_PROCESS_CHANGE_PARENT, orphan);
   if (!rec) // ring full
     return LOOP_STOP;
   rec->body.ppid = BPF_CORE_READ(orphan, parent, pid);
@@ -495,7 +498,7 @@ static __always_inline void on_creds_change(void *ctx, struct cred *new) {
   struct task_struct *task = (struct task_struct *)bpf_get_current_task();
   struct pulsar_process_creds_change_record *rec =
       PULSAR_RESERVE(struct pulsar_process_creds_change_record,
-                     PULSAR_PROCESS_CREDS_CHANGE, task);
+                     PULSAR_CLASS_LIFECYCLE, PULSAR_PROCESS_CREDS_CHANGE, task);
   if (!rec)
     return;
   rec->body.uid = BPF_CORE_READ(new, uid.val);

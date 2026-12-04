@@ -148,8 +148,8 @@ impl<P> ProcessTable<P> {
     }
 
     /// Records were lost at this position of the stream.
-    pub fn note_loss(&mut self, records: u32) {
-        self.lost += u64::from(records);
+    pub fn note_loss(&mut self, records: u64) {
+        self.lost += records;
     }
 
     /// Applies a lifecycle record. Runs before the same record is enriched.

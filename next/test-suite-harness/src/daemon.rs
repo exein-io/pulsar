@@ -11,9 +11,9 @@
 //!   is the real path of this binary.
 //! - Every test starts with an empty ring, process table and interest map, so
 //!   nothing left over from an earlier test can change its result.
-//! - Every test knows how many records were lost or invalid while it ran, and
-//!   fails as incomplete when any were. A test without them that misses an
-//!   event fails for real, never as a side effect of losses.
+//! - Every test knows how many records were lost, shed or invalid while it
+//!   ran, and fails as incomplete when any were. A test without them that
+//!   misses an event fails for real, never as a side effect of losses.
 
 use std::{sync::Arc, time::Duration};
 
@@ -62,6 +62,7 @@ impl<P> Recording<P> {
         Outcome {
             verdict,
             lost: self.stats.lost,
+            shed: self.stats.shed.total(),
             invalid: self.stats.invalid,
         }
     }

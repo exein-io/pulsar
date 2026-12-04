@@ -68,8 +68,9 @@ int BPF_PROG(sched_process_exit, struct task_struct *p) {
   if (!activity)
     return 0;
 
-  struct example_syscall_activity_record *rec = PULSAR_RESERVE(
-      struct example_syscall_activity_record, EXAMPLE_SYSCALL_ACTIVITY, p);
+  struct example_syscall_activity_record *rec =
+      PULSAR_RESERVE(struct example_syscall_activity_record,
+                     PULSAR_CLASS_CONTROL, EXAMPLE_SYSCALL_ACTIVITY, p);
   if (!rec) {
     bpf_map_delete_elem(&activities, &tgid);
     return 0;
