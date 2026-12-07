@@ -3,7 +3,6 @@
 
 use std::{
     future::{self, Future, IntoFuture},
-    marker::PhantomData,
     os::unix::ffi::OsStringExt,
     pin::Pin,
     sync::Arc,
@@ -61,19 +60,6 @@ impl Default for CoreConfig {
     }
 }
 
-pub struct Pulsar<P, T>(PhantomData<(P, T)>);
-
-impl<P: PayloadSet, T: ThreatKindSet> Pulsar<P, T> {
-    pub fn builder(config: CoreConfig) -> PulsarBuilder<P, T> {
-        PulsarBuilder {
-            config,
-            probes: Vec::new(),
-            detectors: Vec::new(),
-            reporters: Vec::new(),
-        }
-    }
-}
-
 type StartReporter<P, T> =
     Box<dyn FnOnce(broadcast::Receiver<Arc<Threat<P, T>>>) -> JoinHandle<()> + Send>;
 
@@ -111,7 +97,7 @@ impl<P: PayloadSet, T: ThreatKindSet> PulsarBuilder<P, T> {
     /// 5. Read /proc into the interest map and the process table; the stream
     ///    already knows the processes started since step 4.
     /// 6. Attach the other probes, then start the reporters.
-    pub async fn build(mut self) -> anyhow::Result<Running<P, T>> {
+    pub async fn build(mut self) -> anyhow::Result<Pulsar<P, T>> {
         // Lifecycle probes first: they must be attached before /proc is read.
         self.probes.sort_by_key(|probe| !probe.reports_lifecycle());
         let config = self.config;
@@ -170,7 +156,7 @@ impl<P: PayloadSet, T: ThreatKindSet> PulsarBuilder<P, T> {
             .into_iter()
             .map(|(start, threats)| start(threats))
             .collect();
-        Ok(Running {
+        Ok(Pulsar {
             loader,
             _rules: rules,
             objects: loaded.into_iter().map(|(object, _)| object).collect(),
@@ -265,7 +251,8 @@ async fn run_reporter<P: PayloadSet, T: ThreatKindSet>(
     }
 }
 
-pub struct Running<P, T> {
+/// Pulsar, running: made by [`PulsarBuilder::build`].
+pub struct Pulsar<P, T> {
     loader: Loader,
     _rules: Option<RuleMap>,
     objects: Vec<LoadedProbe>,
@@ -277,7 +264,16 @@ pub struct Running<P, T> {
     tap: broadcast::Sender<Tapped<P, T>>,
 }
 
-impl<P: PayloadSet, T: ThreatKindSet> Running<P, T> {
+impl<P: PayloadSet, T: ThreatKindSet> Pulsar<P, T> {
+    pub fn builder(config: CoreConfig) -> PulsarBuilder<P, T> {
+        PulsarBuilder {
+            config,
+            probes: Vec::new(),
+            detectors: Vec::new(),
+            reporters: Vec::new(),
+        }
+    }
+
     /// Every event and threat, for observers that may lose some.
     pub fn tap(&self) -> broadcast::Receiver<Tapped<P, T>> {
         self.tap.subscribe()
@@ -347,7 +343,7 @@ impl<P: PayloadSet, T: ThreatKindSet> Running<P, T> {
 }
 
 /// Runs with no shutdown signal: until the pipeline can't go on.
-impl<P: PayloadSet, T: ThreatKindSet> IntoFuture for Running<P, T> {
+impl<P: PayloadSet, T: ThreatKindSet> IntoFuture for Pulsar<P, T> {
     type Output = anyhow::Result<Stats>;
     type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
 

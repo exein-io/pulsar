@@ -23,12 +23,12 @@ async fn main() -> anyhow::Result<()> {
         None => Config::default(),
     };
 
-    let running = Pulsar::<OssPayload, OssThreatKind>::builder(config.core()?)
+    let pulsar = Pulsar::<OssPayload, OssThreatKind>::builder(config.core()?)
         .oss_defaults(&config)?
         .build()
         .await?;
     log::info!("pulsard-next running");
-    let stats = running.with_graceful_shutdown(shutdown_signal()).await?;
+    let stats = pulsar.with_graceful_shutdown(shutdown_signal()).await?;
     log::info!("stopped: {stats:?}");
     Ok(())
 }

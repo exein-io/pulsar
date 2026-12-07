@@ -42,7 +42,7 @@ async fn main() -> anyhow::Result<()> {
     let mut core = config.core()?;
     core.loader.pin_dir = PathBuf::from(PIN_DIR);
 
-    let running = ExtPulsar::builder(core)
+    let pulsar = ExtPulsar::builder(core)
         .oss_defaults(&config)?
         .probe(SyscallProbe)
         .detector(AnomalyStub)
@@ -50,7 +50,7 @@ async fn main() -> anyhow::Result<()> {
         .build()
         .await?;
     log::info!("pulsard-example running");
-    let stats = running.with_graceful_shutdown(shutdown_signal()).await?;
+    let stats = pulsar.with_graceful_shutdown(shutdown_signal()).await?;
     log::info!("stopped: {stats:?}");
     Ok(())
 }
