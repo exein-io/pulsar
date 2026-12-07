@@ -15,7 +15,7 @@ use std::{
 use anyhow::Context;
 use nix::unistd::{SysconfVar, sysconf};
 use pulsar_next_core::{
-    CoreConfig, Oss,
+    CoreConfig,
     payload::OssPayload,
     probe::{FileProbe, NetworkProbe, Probe, ProcessProbe},
 };
@@ -62,7 +62,7 @@ type Patterns = Vec<Box<dyn Pattern<OssPayload>>>;
 /// of the configuration. Returns what the daemon saw, and the children `f`
 /// returns.
 async fn flood<A, F>(
-    probe: impl Probe<Oss>,
+    probe: impl Probe<OssPayload>,
     configure: impl FnOnce(&mut CoreConfig),
     args: A,
     f: F,

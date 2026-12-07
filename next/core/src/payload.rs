@@ -1,4 +1,4 @@
-//! Payloads: one flat enum per schema, the OSS variants plus an extension's
+//! Payloads: one flat enum per build, the OSS variants plus an extension's
 //! own, composed by [`compose_payload!`](crate::compose_payload).
 
 use std::{fmt, net::IpAddr};
@@ -7,10 +7,13 @@ use linux_raw_sys::general as kernel;
 use serde::Serialize;
 use validatron::{MultiOperator, Operator, Validatron, ValidatronClass, ValidatronError};
 
-/// A payload enum.
-pub trait PayloadSet: Validatron + Serialize + Clone + fmt::Debug + Send + Sync + 'static {
+/// A payload enum: every event kind of a build. OSS payloads convert into
+/// it, so OSS probes work in any build.
+pub trait PayloadSet:
+    Validatron + Serialize + Clone + fmt::Debug + Send + Sync + From<OssPayload> + 'static
+{
     /// The enum with one fieldless variant per payload variant. OSS kinds
-    /// convert into it, so a detector generic over the schema can name them.
+    /// convert into it, so a detector generic over the payloads can name them.
     type Kind: PayloadKind + From<OssPayloadKind>;
 
     fn kind(&self) -> Self::Kind;
@@ -30,9 +33,6 @@ pub trait PayloadKind: Copy + Eq + std::hash::Hash + fmt::Debug + Send + Sync + 
         Self::ALL.iter().copied().find(|kind| kind.name() == name)
     }
 }
-
-/// The kind enum of a schema's payload.
-pub type KindOf<S> = <<S as crate::Schema>::Payload as PayloadSet>::Kind;
 
 /// Declares a payload enum with every OSS variant followed by the given ones,
 /// and its kind enum:

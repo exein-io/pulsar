@@ -25,12 +25,12 @@ use tokio::{
 };
 
 use crate::{
-    Schema,
+    payload::PayloadSet,
     probe::Probe,
     processor::{Detector, Input, Processor, Reporter, Stats, Tapped},
     seed,
     table::TableConfig,
-    threat::Threat,
+    threat::{Threat, ThreatKindSet},
 };
 
 /// How often the records shed by the probes are counted into the stream.
@@ -61,10 +61,10 @@ impl Default for CoreConfig {
     }
 }
 
-pub struct Pulsar<S: Schema>(PhantomData<S>);
+pub struct Pulsar<P, T>(PhantomData<(P, T)>);
 
-impl<S: Schema> Pulsar<S> {
-    pub fn builder(config: CoreConfig) -> PulsarBuilder<S> {
+impl<P: PayloadSet, T: ThreatKindSet> Pulsar<P, T> {
+    pub fn builder(config: CoreConfig) -> PulsarBuilder<P, T> {
         PulsarBuilder {
             config,
             probes: Vec::new(),
@@ -74,28 +74,28 @@ impl<S: Schema> Pulsar<S> {
     }
 }
 
-type StartReporter<S> =
-    Box<dyn FnOnce(broadcast::Receiver<Arc<Threat<S>>>) -> JoinHandle<()> + Send>;
+type StartReporter<P, T> =
+    Box<dyn FnOnce(broadcast::Receiver<Arc<Threat<P, T>>>) -> JoinHandle<()> + Send>;
 
-pub struct PulsarBuilder<S: Schema> {
+pub struct PulsarBuilder<P, T> {
     config: CoreConfig,
-    probes: Vec<Box<dyn Probe<S>>>,
-    detectors: Vec<Box<dyn Detector<S>>>,
-    reporters: Vec<StartReporter<S>>,
+    probes: Vec<Box<dyn Probe<P>>>,
+    detectors: Vec<Box<dyn Detector<P, T>>>,
+    reporters: Vec<StartReporter<P, T>>,
 }
 
-impl<S: Schema> PulsarBuilder<S> {
-    pub fn probe(mut self, probe: impl Probe<S>) -> Self {
+impl<P: PayloadSet, T: ThreatKindSet> PulsarBuilder<P, T> {
+    pub fn probe(mut self, probe: impl Probe<P>) -> Self {
         self.probes.push(Box::new(probe));
         self
     }
 
-    pub fn detector(mut self, detector: impl Detector<S>) -> Self {
+    pub fn detector(mut self, detector: impl Detector<P, T>) -> Self {
         self.detectors.push(Box::new(detector));
         self
     }
 
-    pub fn reporter(mut self, reporter: impl Reporter<S>) -> Self {
+    pub fn reporter(mut self, reporter: impl Reporter<P, T>) -> Self {
         self.reporters.push(Box::new(|threats| {
             tokio::spawn(run_reporter(reporter, threats))
         }));
@@ -111,7 +111,7 @@ impl<S: Schema> PulsarBuilder<S> {
     /// 5. Read /proc into the interest map and the process table; the stream
     ///    already knows the processes started since step 4.
     /// 6. Attach the other probes, then start the reporters.
-    pub async fn build(mut self) -> anyhow::Result<Running<S>> {
+    pub async fn build(mut self) -> anyhow::Result<Running<P, T>> {
         // Lifecycle probes first: they must be attached before /proc is read.
         self.probes.sort_by_key(|probe| !probe.reports_lifecycle());
         let config = self.config;
@@ -246,9 +246,9 @@ async fn install_rules(
     Ok(map)
 }
 
-async fn run_reporter<S: Schema>(
-    mut reporter: impl Reporter<S>,
-    mut threats: broadcast::Receiver<Arc<Threat<S>>>,
+async fn run_reporter<P: PayloadSet, T: ThreatKindSet>(
+    mut reporter: impl Reporter<P, T>,
+    mut threats: broadcast::Receiver<Arc<Threat<P, T>>>,
 ) {
     loop {
         match threats.recv().await {
@@ -265,7 +265,7 @@ async fn run_reporter<S: Schema>(
     }
 }
 
-pub struct Running<S: Schema> {
+pub struct Running<P, T> {
     loader: Loader,
     _rules: Option<RuleMap>,
     objects: Vec<LoadedProbe>,
@@ -274,12 +274,12 @@ pub struct Running<S: Schema> {
     stop_shed: oneshot::Sender<()>,
     processor: JoinHandle<Stats>,
     reporters: Vec<JoinHandle<()>>,
-    tap: broadcast::Sender<Tapped<S>>,
+    tap: broadcast::Sender<Tapped<P, T>>,
 }
 
-impl<S: Schema> Running<S> {
+impl<P: PayloadSet, T: ThreatKindSet> Running<P, T> {
     /// Every event and threat, for observers that may lose some.
-    pub fn tap(&self) -> broadcast::Receiver<Tapped<S>> {
+    pub fn tap(&self) -> broadcast::Receiver<Tapped<P, T>> {
         self.tap.subscribe()
     }
 
@@ -347,7 +347,7 @@ impl<S: Schema> Running<S> {
 }
 
 /// Runs with no shutdown signal: until the pipeline can't go on.
-impl<S: Schema> IntoFuture for Running<S> {
+impl<P: PayloadSet, T: ThreatKindSet> IntoFuture for Running<P, T> {
     type Output = anyhow::Result<Stats>;
     type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
 

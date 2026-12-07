@@ -6,13 +6,15 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    Schema,
     event::{Container, Event},
     payload::{Argv, Text},
 };
 
 /// A threat kind enum, composed by [`compose_threat_kind!`](crate::compose_threat_kind).
-pub trait ThreatKindSet: Serialize + Clone + fmt::Debug + Send + Sync + 'static {
+/// Rule threats convert into it, so the rules engine works in any build.
+pub trait ThreatKindSet:
+    Serialize + Clone + fmt::Debug + Send + Sync + From<RuleThreat> + 'static
+{
     fn name(&self) -> &'static str;
 }
 
@@ -127,18 +129,17 @@ pub enum Ancestor<P> {
 }
 
 #[derive(Serialize)]
-#[serde(bound = "")]
-pub struct Threat<S: Schema> {
+pub struct Threat<P, T> {
     /// UUID v7: sorts by creation time.
     pub id: Uuid,
     pub detector: &'static str,
-    pub kind: S::ThreatKind,
+    pub kind: T,
     pub description: String,
     /// The event that triggered it; `None` for detections over a window.
-    pub event: Option<Arc<Event<S::Payload>>>,
+    pub event: Option<Arc<Event<P>>>,
     /// Under review, see [`table`](crate::table).
     pub subject: ProcessSnapshot,
     /// Under review, see [`table`](crate::table).
-    pub lineage: Vec<Ancestor<S::Payload>>,
+    pub lineage: Vec<Ancestor<P>>,
     pub timestamp: SystemTime,
 }

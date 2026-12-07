@@ -11,7 +11,7 @@ use pulsar_next_core::{
 };
 use serde::Serialize;
 
-use crate::schema::{Ext, ExtPayload, ExtThreatKind};
+use crate::schema::{ExtPayload, ExtThreatKind};
 
 pub struct PlatformStub;
 
@@ -45,12 +45,15 @@ impl GraphNode<'_> {
     }
 }
 
-impl Reporter<Ext> for PlatformStub {
+impl Reporter<ExtPayload, ExtThreatKind> for PlatformStub {
     fn name(&self) -> &'static str {
         "platform-stub"
     }
 
-    async fn report(&mut self, threat: Arc<Threat<Ext>>) -> Result<(), ReportError> {
+    async fn report(
+        &mut self,
+        threat: Arc<Threat<ExtPayload, ExtThreatKind>>,
+    ) -> Result<(), ReportError> {
         let mut attack_graph = vec![GraphNode::of(&threat.subject, 0)];
         attack_graph.extend(threat.lineage.iter().map(|ancestor| match ancestor {
             Ancestor::Known {

@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use clap::Parser;
-use pulsar_next_core::{Oss, Pulsar};
+use pulsar_next_core::{Pulsar, payload::OssPayload, threat::OssThreatKind};
 use pulsar_next_oss::{Config, OssDefaults};
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -23,7 +23,7 @@ async fn main() -> anyhow::Result<()> {
         None => Config::default(),
     };
 
-    let running = Pulsar::<Oss>::builder(config.core()?)
+    let running = Pulsar::<OssPayload, OssThreatKind>::builder(config.core()?)
         .oss_defaults(&config)?
         .build()
         .await?;

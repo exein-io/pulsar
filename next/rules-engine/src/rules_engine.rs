@@ -1,15 +1,14 @@
-//! The rules engine as a detector: TOML rules over any [`Schema`]'s events,
+//! The rules engine as a detector: TOML rules over the events of any build,
 //! extension kinds included.
 
 use std::{path::PathBuf, sync::Arc};
 
 use engine::RuleEngine;
 use pulsar_next_core::{
-    Schema,
     event::Event,
-    payload::KindOf,
+    payload::PayloadSet,
     processor::{DetectCtx, Detector, Interest},
-    threat::RuleThreat,
+    threat::{RuleThreat, ThreatKindSet},
 };
 use serde::Deserialize;
 
@@ -21,11 +20,11 @@ pub use engine::{Metadata, RuleEngineError};
 
 const DEFAULT_RULES_PATH: &str = "/etc/pulsar/rules";
 
-pub struct RulesDetector<S: Schema> {
-    engine: RuleEngine<S>,
+pub struct RulesDetector<P: PayloadSet> {
+    engine: RuleEngine<P>,
 }
 
-impl<S: Schema> RulesDetector<S> {
+impl<P: PayloadSet> RulesDetector<P> {
     pub fn new(config: &Config) -> Result<Self, RuleEngineError> {
         Ok(Self {
             engine: RuleEngine::new(&config.rules_path)?,
@@ -33,16 +32,16 @@ impl<S: Schema> RulesDetector<S> {
     }
 }
 
-impl<S: Schema> Detector<S> for RulesDetector<S> {
+impl<P: PayloadSet, T: ThreatKindSet> Detector<P, T> for RulesDetector<P> {
     fn name(&self) -> &'static str {
         "rules-engine"
     }
 
-    fn interest(&self) -> Interest<KindOf<S>> {
+    fn interest(&self) -> Interest<P::Kind> {
         Interest::Kinds(self.engine.kinds())
     }
 
-    fn on_event(&mut self, event: &Arc<Event<S::Payload>>, cx: &mut DetectCtx<'_, S>) {
+    fn on_event(&mut self, event: &Arc<Event<P>>, cx: &mut DetectCtx<'_, P, T>) {
         for (rule, metadata) in self.engine.matches(event) {
             cx.report(
                 RuleThreat {

@@ -15,13 +15,12 @@ use tokio::sync::{broadcast, mpsc};
 use uuid::Uuid;
 
 use crate::{
-    Schema,
     event::{Event, Header, ProcessId, Subject},
-    payload::{KindOf, PayloadKind, PayloadSet},
+    payload::{PayloadKind, PayloadSet},
     probe::{Decoded, Probe},
     seed::SeedProcess,
     table::{ProcessTable, TableConfig},
-    threat::Threat,
+    threat::{Threat, ThreatKindSet},
     time::boot_to_system,
 };
 
@@ -63,30 +62,30 @@ impl<K: PayloadKind> Interest<K> {
     }
 }
 
-pub trait Detector<S: Schema>: Send + 'static {
+pub trait Detector<P: PayloadSet, T: ThreatKindSet>: Send + 'static {
     fn name(&self) -> &'static str;
 
-    fn interest(&self) -> Interest<KindOf<S>>;
+    fn interest(&self) -> Interest<P::Kind>;
 
     /// Must not block: it runs on the processor, between two records.
-    fn on_event(&mut self, event: &Arc<Event<S::Payload>>, cx: &mut DetectCtx<'_, S>);
+    fn on_event(&mut self, event: &Arc<Event<P>>, cx: &mut DetectCtx<'_, P, T>);
 }
 
 /// What a detector can read, and how it reports.
-pub struct DetectCtx<'a, S: Schema> {
-    table: &'a ProcessTable<S::Payload>,
-    event: &'a Arc<Event<S::Payload>>,
+pub struct DetectCtx<'a, P, T> {
+    table: &'a ProcessTable<P>,
+    event: &'a Arc<Event<P>>,
     detector: &'static str,
-    found: &'a mut Vec<Found<S>>,
+    found: &'a mut Vec<Found<P, T>>,
 }
 
-impl<S: Schema> DetectCtx<'_, S> {
-    pub fn table(&self) -> &ProcessTable<S::Payload> {
+impl<P, T> DetectCtx<'_, P, T> {
+    pub fn table(&self) -> &ProcessTable<P> {
         self.table
     }
 
     /// Reports a threat triggered by the current event.
-    pub fn report(&mut self, kind: impl Into<S::ThreatKind>, description: impl Into<String>) {
+    pub fn report(&mut self, kind: impl Into<T>, description: impl Into<String>) {
         self.found.push(Found {
             detector: self.detector,
             kind: kind.into(),
@@ -100,7 +99,7 @@ impl<S: Schema> DetectCtx<'_, S> {
     pub fn report_process(
         &mut self,
         process: ProcessId,
-        kind: impl Into<S::ThreatKind>,
+        kind: impl Into<T>,
         description: impl Into<String>,
     ) {
         self.found.push(Found {
@@ -114,11 +113,11 @@ impl<S: Schema> DetectCtx<'_, S> {
 }
 
 /// A threat before the processor added the subject and lineage.
-struct Found<S: Schema> {
+struct Found<P, T> {
     detector: &'static str,
-    kind: S::ThreatKind,
+    kind: T,
     description: String,
-    event: Option<Arc<Event<S::Payload>>>,
+    event: Option<Arc<Event<P>>>,
     process: Option<ProcessId>,
 }
 
@@ -126,28 +125,20 @@ pub type ReportError = Box<dyn std::error::Error + Send + Sync>;
 
 /// Receives threats on its own task, from a queue that drops the oldest
 /// threat when the reporter falls behind.
-pub trait Reporter<S: Schema>: Send + 'static {
+pub trait Reporter<P: PayloadSet, T: ThreatKindSet>: Send + 'static {
     fn name(&self) -> &'static str;
 
     fn report(
         &mut self,
-        threat: Arc<Threat<S>>,
+        threat: Arc<Threat<P, T>>,
     ) -> impl Future<Output = Result<(), ReportError>> + Send;
 }
 
 /// Everything the processor produced, for the tap. Lossy.
-pub enum Tapped<S: Schema> {
-    Event(Arc<Event<S::Payload>>),
-    Threat(Arc<Threat<S>>),
-}
-
-impl<S: Schema> Clone for Tapped<S> {
-    fn clone(&self) -> Self {
-        match self {
-            Tapped::Event(event) => Tapped::Event(event.clone()),
-            Tapped::Threat(threat) => Tapped::Threat(threat.clone()),
-        }
-    }
+#[derive(Clone)]
+pub enum Tapped<P, T> {
+    Event(Arc<Event<P>>),
+    Threat(Arc<Threat<P, T>>),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -163,20 +154,22 @@ pub struct Stats {
     pub threats: u64,
 }
 
-pub struct Processor<S: Schema> {
-    probes: HashMap<ProducerId, Box<dyn Probe<S>>>,
-    /// Each with its [`Interest::mask`].
-    detectors: Vec<(Vec<bool>, Box<dyn Detector<S>>)>,
-    table: ProcessTable<S::Payload>,
+/// A detector with its [`Interest::mask`].
+type MaskedDetector<P, T> = (Vec<bool>, Box<dyn Detector<P, T>>);
+
+pub struct Processor<P, T> {
+    probes: HashMap<ProducerId, Box<dyn Probe<P>>>,
+    detectors: Vec<MaskedDetector<P, T>>,
+    table: ProcessTable<P>,
     cursor: LossCursor,
-    tap: broadcast::Sender<Tapped<S>>,
-    decoded: Decoded<S::Payload>,
-    found: Vec<Found<S>>,
+    tap: broadcast::Sender<Tapped<P, T>>,
+    decoded: Decoded<P>,
+    found: Vec<Found<P, T>>,
     stats: Stats,
 }
 
-impl<S: Schema> Processor<S> {
-    pub fn new(table: TableConfig, tap: broadcast::Sender<Tapped<S>>) -> Self {
+impl<P: PayloadSet, T: ThreatKindSet> Processor<P, T> {
+    pub fn new(table: TableConfig, tap: broadcast::Sender<Tapped<P, T>>) -> Self {
         Self {
             probes: HashMap::new(),
             detectors: Vec::new(),
@@ -190,15 +183,15 @@ impl<S: Schema> Processor<S> {
     }
 
     /// Records from `producer` are decoded by `probe`.
-    pub fn add_probe(&mut self, producer: ProducerId, probe: Box<dyn Probe<S>>) {
+    pub fn add_probe(&mut self, producer: ProducerId, probe: Box<dyn Probe<P>>) {
         self.probes.insert(producer, probe);
     }
 
-    pub fn add_detector(&mut self, detector: Box<dyn Detector<S>>) {
+    pub fn add_detector(&mut self, detector: Box<dyn Detector<P, T>>) {
         self.detectors.push((detector.interest().mask(), detector));
     }
 
-    pub fn table(&self) -> &ProcessTable<S::Payload> {
+    pub fn table(&self) -> &ProcessTable<P> {
         &self.table
     }
 
@@ -207,7 +200,7 @@ impl<S: Schema> Processor<S> {
     }
 
     /// Processes one input and appends the threats it caused to `threats`.
-    pub fn process(&mut self, input: Input, threats: &mut Vec<Arc<Threat<S>>>) {
+    pub fn process(&mut self, input: Input, threats: &mut Vec<Arc<Threat<P, T>>>) {
         match input {
             Input::Record(record) => self.record(&record, threats),
             Input::Seed(processes) => self.table.seed(processes),
@@ -222,7 +215,7 @@ impl<S: Schema> Processor<S> {
     pub async fn run(
         mut self,
         mut inputs: mpsc::Receiver<Input>,
-        threats: broadcast::Sender<Arc<Threat<S>>>,
+        threats: broadcast::Sender<Arc<Threat<P, T>>>,
     ) -> Stats {
         let mut found = Vec::new();
         while let Some(input) = inputs.recv().await {
@@ -235,7 +228,7 @@ impl<S: Schema> Processor<S> {
         self.stats
     }
 
-    fn record(&mut self, record: &Record, threats: &mut Vec<Arc<Threat<S>>>) {
+    fn record(&mut self, record: &Record, threats: &mut Vec<Arc<Threat<P, T>>>) {
         self.stats.records += 1;
         let view = match record.view() {
             Ok(view) => view,

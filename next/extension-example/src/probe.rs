@@ -7,13 +7,13 @@ use pulsar_next_bpf::{
 use pulsar_next_core::probe::{Decoded, Probe};
 
 use crate::{
-    schema::{Ext, ExtPayload},
+    schema::ExtPayload,
     syscalls::{self, SyscallRecord},
 };
 
 pub struct SyscallProbe;
 
-impl Probe<Ext> for SyscallProbe {
+impl Probe<ExtPayload> for SyscallProbe {
     fn spec(&self) -> &'static ProbeSpec {
         &syscalls::SPEC
     }

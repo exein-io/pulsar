@@ -9,9 +9,11 @@ use pulsar_next_bpf::loader::{
     DEFAULT_PIN_DIR, LoaderConfig, LogLevel, ShedThresholds, default_ring_size,
 };
 use pulsar_next_core::{
-    CoreConfig, Schema,
+    CoreConfig,
     daemon::PulsarBuilder,
+    payload::PayloadSet,
     probe::{FileProbe, NetworkProbe, ProcessProbe},
+    threat::ThreatKindSet,
 };
 use pulsar_next_rules_engine::RulesDetector;
 use pulsar_next_threat_logger::ThreatLogger;
@@ -130,7 +132,7 @@ pub trait OssDefaults: Sized {
     fn oss_defaults(self, config: &Config) -> anyhow::Result<Self>;
 }
 
-impl<S: Schema> OssDefaults for PulsarBuilder<S> {
+impl<P: PayloadSet, T: ThreatKindSet> OssDefaults for PulsarBuilder<P, T> {
     fn oss_defaults(mut self, config: &Config) -> anyhow::Result<Self> {
         let modules = &config.module;
         if modules.process_monitor.enabled {
@@ -143,7 +145,7 @@ impl<S: Schema> OssDefaults for PulsarBuilder<S> {
             self = self.probe(NetworkProbe);
         }
         if modules.rules_engine.enabled {
-            self = self.detector(RulesDetector::<S>::new(&modules.rules_engine.config)?);
+            self = self.detector(RulesDetector::<P>::new(&modules.rules_engine.config)?);
         }
         if modules.threat_logger.enabled {
             let (logger, syslog_unreachable) = ThreatLogger::new(&modules.threat_logger.config);

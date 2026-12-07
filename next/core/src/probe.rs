@@ -13,14 +13,13 @@ use pulsar_next_bpf::{
 };
 
 use crate::{
-    Schema,
     event::Container,
-    payload::{Argv, OssPayload, Text},
+    payload::{Argv, OssPayload, PayloadSet, Text},
     table::{Lifecycle, Membership},
 };
 
 /// A kernel producer: its object and how to turn its records into payloads.
-pub trait Probe<S: Schema>: Send + 'static {
+pub trait Probe<P: PayloadSet>: Send + 'static {
     fn spec(&self) -> &'static ProbeSpec;
 
     /// Whether the probe reports the process lifecycle. Such probes are
@@ -31,11 +30,7 @@ pub trait Probe<S: Schema>: Send + 'static {
 
     /// Second decoding step: `pulsar_next_bpf` checked the record and its
     /// producer module decodes the C layout; this maps the result to payloads.
-    fn decode(
-        &self,
-        record: &RecordView<'_>,
-        out: &mut Decoded<S::Payload>,
-    ) -> Result<(), DecodeError>;
+    fn decode(&self, record: &RecordView<'_>, out: &mut Decoded<P>) -> Result<(), DecodeError>;
 }
 
 /// What one record decodes to.
@@ -65,7 +60,7 @@ impl<P> Decoded<P> {
 /// `probes/process.bpf.c`.
 pub struct ProcessProbe;
 
-impl<S: Schema> Probe<S> for ProcessProbe {
+impl<P: PayloadSet> Probe<P> for ProcessProbe {
     fn spec(&self) -> &'static ProbeSpec {
         &process::SPEC
     }
@@ -74,11 +69,7 @@ impl<S: Schema> Probe<S> for ProcessProbe {
         true
     }
 
-    fn decode(
-        &self,
-        record: &RecordView<'_>,
-        out: &mut Decoded<S::Payload>,
-    ) -> Result<(), DecodeError> {
+    fn decode(&self, record: &RecordView<'_>, out: &mut Decoded<P>) -> Result<(), DecodeError> {
         // Process records are always attributed.
         let Some(subject) = record.subject() else {
             return Ok(());

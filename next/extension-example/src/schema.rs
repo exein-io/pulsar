@@ -1,6 +1,6 @@
-//! The extension's schema: Pulsar's payloads and threat kinds, plus its own.
+//! The extension's payloads and threat kinds: Pulsar's, plus its own.
 
-use pulsar_next_core::Schema;
+use pulsar_next_core::Pulsar;
 
 pulsar_next_core::compose_payload! {
     pub ExtPayload, kind = ExtPayloadKind {
@@ -21,9 +21,5 @@ pulsar_next_core::compose_threat_kind! {
     }
 }
 
-pub struct Ext;
-
-impl Schema for Ext {
-    type Payload = ExtPayload;
-    type ThreatKind = ExtThreatKind;
-}
+/// Pulsar with the extension.
+pub type ExtPulsar = Pulsar<ExtPayload, ExtThreatKind>;

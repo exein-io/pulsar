@@ -10,14 +10,14 @@ use pulsar_next_core::{
     processor::{DetectCtx, Detector, Interest},
 };
 
-use crate::schema::{Ext, ExtPayload, ExtPayloadKind, ExtThreatKind};
+use crate::schema::{ExtPayload, ExtPayloadKind, ExtThreatKind};
 
 /// Scores at or above it are reported.
 const THRESHOLD: f32 = 0.4;
 
 pub struct AnomalyStub;
 
-impl Detector<Ext> for AnomalyStub {
+impl Detector<ExtPayload, ExtThreatKind> for AnomalyStub {
     fn name(&self) -> &'static str {
         "anomaly-stub"
     }
@@ -26,7 +26,11 @@ impl Detector<Ext> for AnomalyStub {
         Interest::Kinds(vec![ExtPayloadKind::SyscallActivity])
     }
 
-    fn on_event(&mut self, event: &Arc<Event<ExtPayload>>, cx: &mut DetectCtx<'_, Ext>) {
+    fn on_event(
+        &mut self,
+        event: &Arc<Event<ExtPayload>>,
+        cx: &mut DetectCtx<'_, ExtPayload, ExtThreatKind>,
+    ) {
         let ExtPayload::SyscallActivity { histogram, .. } = &event.payload else {
             return;
         };

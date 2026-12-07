@@ -16,7 +16,7 @@ use std::{
 };
 
 use pulsar_next_core::{
-    Schema,
+    payload::PayloadSet,
     processor::{ReportError, Reporter},
     threat::{Ancestor, ProcessSnapshot, Threat, ThreatKindSet},
 };
@@ -26,12 +26,12 @@ use thiserror::Error;
 const UNIX_SOCK_PATHS: [&str; 3] = ["/dev/log", "/var/run/syslog", "/var/run/log"];
 const PRIORITY: u8 = 25; // facility * 8 + severity. facility: daemon (3); severity: alert (1)
 
-impl<S: Schema> Reporter<S> for ThreatLogger {
+impl<P: PayloadSet, T: ThreatKindSet> Reporter<P, T> for ThreatLogger {
     fn name(&self) -> &'static str {
         "threat-logger"
     }
 
-    async fn report(&mut self, threat: Arc<Threat<S>>) -> Result<(), ReportError> {
+    async fn report(&mut self, threat: Arc<Threat<P, T>>) -> Result<(), ReportError> {
         if let Err(e) = self.process(&threat) {
             self.syslog = None;
             return Err(format!("writing to logs failed: {e}, syslog disabled").into());
@@ -136,7 +136,10 @@ impl ThreatLogger {
         }
     }
 
-    fn process<S: Schema>(&mut self, threat: &Threat<S>) -> Result<(), ThreatLoggerError> {
+    fn process<P: PayloadSet, T: ThreatKindSet>(
+        &mut self,
+        threat: &Threat<P, T>,
+    ) -> Result<(), ThreatLoggerError> {
         let json_threat = OnceCell::new();
         let json_threat = || -> Result<&String, ThreatLoggerError> {
             json_threat
@@ -165,7 +168,7 @@ impl ThreatLogger {
 }
 
 /// One line for the threat, one per ancestor.
-fn plaintext<S: Schema>(threat: &Threat<S>, color: bool) -> String {
+fn plaintext<P: PayloadSet, T: ThreatKindSet>(threat: &Threat<P, T>, color: bool) -> String {
     let time = threat
         .timestamp
         .duration_since(SystemTime::UNIX_EPOCH)

@@ -10,25 +10,18 @@ use pulsar_next_bpf::{
 };
 
 use super::{Decoded, Probe};
-use crate::{
-    Schema,
-    payload::{DnsAnswer, DnsQuestion, Host, OssPayload},
-};
+use crate::payload::{DnsAnswer, DnsQuestion, Host, OssPayload, PayloadSet};
 
 pub struct NetworkProbe;
 
-impl<S: Schema> Probe<S> for NetworkProbe {
+impl<P: PayloadSet> Probe<P> for NetworkProbe {
     fn spec(&self) -> &'static ProbeSpec {
         &network::SPEC
     }
 
     /// A packet carrying a DNS message is also a DNS query or response, on
     /// any port.
-    fn decode(
-        &self,
-        record: &RecordView<'_>,
-        out: &mut Decoded<S::Payload>,
-    ) -> Result<(), DecodeError> {
+    fn decode(&self, record: &RecordView<'_>, out: &mut Decoded<P>) -> Result<(), DecodeError> {
         let (payload, dns) = match network::decode(record)? {
             NetworkRecord::Bind { proto, address } => (
                 OssPayload::Bind {

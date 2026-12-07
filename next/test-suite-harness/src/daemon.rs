@@ -19,12 +19,13 @@ use std::{sync::Arc, time::Duration};
 
 use anyhow::{Context, bail};
 use pulsar_next_core::{
-    CoreConfig, Oss, Pulsar, Schema,
+    CoreConfig, Pulsar,
     daemon::PulsarBuilder,
     event::Event,
-    payload::{KindOf, OssPayload, OssPayloadKind, PayloadSet},
+    payload::{OssPayload, OssPayloadKind, PayloadSet},
     probe::ProcessProbe,
     processor::{DetectCtx, Detector, Interest, Stats},
+    threat::{OssThreatKind, ThreatKindSet},
 };
 use tokio::{
     sync::{mpsc, oneshot},
@@ -42,9 +43,9 @@ const PIN_DIR: &str = "/sys/fs/bpf/pulsar-next-tests";
 /// test sets its own with [`TestDaemon::read_timeout`].
 const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// A daemon of schema `S`: [`Oss`], or an extension's.
-pub struct TestDaemon<S: Schema = Oss> {
-    events: mpsc::UnboundedReceiver<Arc<Event<S::Payload>>>,
+/// A daemon whose payloads are `P`: [`OssPayload`], or an extension's.
+pub struct TestDaemon<P = OssPayload> {
+    events: mpsc::UnboundedReceiver<Arc<Event<P>>>,
     shutdown: oneshot::Sender<()>,
     running: JoinHandle<anyhow::Result<Stats>>,
     read_timeout: Duration,
@@ -82,20 +83,20 @@ impl TestDaemon {
     }
 }
 
-impl<S: Schema> TestDaemon<S> {
+impl<P: PayloadSet> TestDaemon<P> {
     /// With the configuration `configure` makes of the default, and the
     /// probes `probes` adds. Returns once they are attached and /proc was
-    /// read.
+    /// read. The daemon has the OSS threat kinds: probes never see them.
     pub async fn start_with(
         configure: impl FnOnce(&mut CoreConfig),
-        probes: impl FnOnce(PulsarBuilder<S>) -> PulsarBuilder<S>,
+        probes: impl FnOnce(PulsarBuilder<P, OssThreatKind>) -> PulsarBuilder<P, OssThreatKind>,
     ) -> anyhow::Result<Self> {
         let mut config = CoreConfig::default();
         config.loader.pin_dir = PIN_DIR.into();
         configure(&mut config);
         let (collected, events) = mpsc::unbounded_channel();
-        let running = probes(Pulsar::<S>::builder(config))
-            .detector(Collector::<S>(collected))
+        let running = probes(Pulsar::builder(config))
+            .detector(Collector(collected))
             .build()
             .await
             .context("starting the daemon")?;
@@ -119,7 +120,7 @@ impl<S: Schema> TestDaemon<S> {
     /// Stops the daemon once the exit of `pid` was read, and returns every
     /// event read until then. The ring keeps the order records were written
     /// in, so everything written before that exit was read too.
-    pub async fn stop_after_exit(mut self, pid: u32) -> anyhow::Result<Recording<S::Payload>> {
+    pub async fn stop_after_exit(mut self, pid: u32) -> anyhow::Result<Recording<P>> {
         let deadline = Instant::now() + self.read_timeout;
         let mut events = Vec::new();
         let missing = loop {
@@ -156,18 +157,18 @@ pub fn subject_pid<P>(event: &Event<P>) -> Option<u32> {
 
 /// Hands every event to the test. The channel is unbounded, so the collector
 /// neither blocks the processor nor drops events.
-struct Collector<S: Schema>(mpsc::UnboundedSender<Arc<Event<S::Payload>>>);
+struct Collector<P>(mpsc::UnboundedSender<Arc<Event<P>>>);
 
-impl<S: Schema> Detector<S> for Collector<S> {
+impl<P: PayloadSet, T: ThreatKindSet> Detector<P, T> for Collector<P> {
     fn name(&self) -> &'static str {
         "test-collector"
     }
 
-    fn interest(&self) -> Interest<KindOf<S>> {
+    fn interest(&self) -> Interest<P::Kind> {
         Interest::All
     }
 
-    fn on_event(&mut self, event: &Arc<Event<S::Payload>>, _: &mut DetectCtx<'_, S>) {
+    fn on_event(&mut self, event: &Arc<Event<P>>, _: &mut DetectCtx<'_, P, T>) {
         // Fails only once the test stopped reading.
         self.0.send(event.clone()).ok();
     }

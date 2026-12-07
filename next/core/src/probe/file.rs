@@ -7,23 +7,16 @@ use pulsar_next_bpf::{
 };
 
 use super::{Decoded, Probe, text};
-use crate::{
-    Schema,
-    payload::{FileFlags, OssPayload},
-};
+use crate::payload::{FileFlags, OssPayload, PayloadSet};
 
 pub struct FileProbe;
 
-impl<S: Schema> Probe<S> for FileProbe {
+impl<P: PayloadSet> Probe<P> for FileProbe {
     fn spec(&self) -> &'static ProbeSpec {
         &file::SPEC
     }
 
-    fn decode(
-        &self,
-        record: &RecordView<'_>,
-        out: &mut Decoded<S::Payload>,
-    ) -> Result<(), DecodeError> {
+    fn decode(&self, record: &RecordView<'_>, out: &mut Decoded<P>) -> Result<(), DecodeError> {
         let payload = match file::decode(record)? {
             FileRecord::Created { path } => OssPayload::FileCreated {
                 filename: path.map(text),

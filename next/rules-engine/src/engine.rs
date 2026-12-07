@@ -2,9 +2,8 @@ use std::{collections::HashMap, fs, path::Path};
 
 use glob::glob;
 use pulsar_next_core::{
-    Schema,
     event::Event,
-    payload::{KindOf, PayloadKind, PayloadSet},
+    payload::{PayloadKind, PayloadSet},
     threat::{Category, Severity},
 };
 use serde::{Deserialize, Serialize};
@@ -64,15 +63,15 @@ pub enum RuleEngineError {
 }
 
 /// The compiled rules, by the payload kind they apply to.
-pub struct RuleEngine<S: Schema> {
-    rulesets: HashMap<KindOf<S>, Ruleset<Event<S::Payload>>>,
+pub struct RuleEngine<P: PayloadSet> {
+    rulesets: HashMap<P::Kind, Ruleset<Event<P>>>,
 }
 
-impl<S: Schema> RuleEngine<S> {
+impl<P: PayloadSet> RuleEngine<P> {
     pub fn new(rules_path: &Path) -> Result<Self, RuleEngineError> {
         let raw_rules = load_user_rules_from_dir(rules_path)?;
 
-        let rules = parse_rules::<S>(raw_rules)?;
+        let rules = parse_rules::<P>(raw_rules)?;
 
         let mut rulesets = HashMap::new();
 
@@ -89,14 +88,14 @@ impl<S: Schema> RuleEngine<S> {
     }
 
     /// The payload kinds some rule applies to.
-    pub fn kinds(&self) -> Vec<KindOf<S>> {
+    pub fn kinds(&self) -> Vec<P::Kind> {
         self.rulesets.keys().copied().collect()
     }
 
     /// The name and metadata of every rule `event` matches.
     pub fn matches<'a>(
         &'a self,
-        event: &'a Event<S::Payload>,
+        event: &'a Event<P>,
     ) -> impl Iterator<Item = (&'a str, &'a Metadata)> {
         self.rulesets
             .get(&event.payload.kind())
@@ -131,15 +130,15 @@ fn load_user_rules_from_dir(rules_path: &Path) -> Result<Vec<UserRule>, RuleEngi
     Ok(rules.into_iter().flatten().collect())
 }
 
-fn parse_rules<S: Schema>(
+fn parse_rules<P: PayloadSet>(
     user_rules: Vec<UserRule>,
-) -> Result<HashMap<KindOf<S>, Vec<RuleWithMetadata>>, RuleEngineError> {
+) -> Result<HashMap<P::Kind, Vec<RuleWithMetadata>>, RuleEngineError> {
     let parser = dsl::dsl::ConditionParser::new();
 
     let rules = user_rules
         .into_iter()
-        .map(|user_rule| parse_rule::<S>(&parser, user_rule))
-        .collect::<Result<Vec<(KindOf<S>, RuleWithMetadata)>, RuleEngineError>>()?;
+        .map(|user_rule| parse_rule::<P>(&parser, user_rule))
+        .collect::<Result<Vec<(P::Kind, RuleWithMetadata)>, RuleEngineError>>()?;
 
     let mut m = HashMap::new();
     for (k, v) in rules {
@@ -149,17 +148,17 @@ fn parse_rules<S: Schema>(
     Ok(m)
 }
 
-fn parse_rule<S: Schema>(
+fn parse_rule<P: PayloadSet>(
     parser: &dsl::dsl::ConditionParser,
     user_rule: UserRule,
-) -> Result<(KindOf<S>, RuleWithMetadata), RuleEngineError> {
-    let kind = KindOf::<S>::from_name(&user_rule.r#type)
+) -> Result<(P::Kind, RuleWithMetadata), RuleEngineError> {
+    let kind = P::Kind::from_name(&user_rule.r#type)
         .ok_or_else(|| RuleEngineError::PayloadTypeNotFound(user_rule.r#type.clone()))?;
 
     let condition = parser
         .parse(&user_rule.r#type, &user_rule.condition)
         .map_err(|err| RuleEngineError::DslError(user_rule.condition.clone(), err.to_string()))?;
-    let condition = with_some_steps::<Event<S::Payload>>(condition);
+    let condition = with_some_steps::<Event<P>>(condition);
 
     Ok((
         kind,

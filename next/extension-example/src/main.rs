@@ -14,11 +14,12 @@ mod syscalls;
 use std::path::PathBuf;
 
 use clap::Parser;
-use pulsar_next_core::Pulsar;
 use pulsar_next_oss::{Config, OssDefaults};
 use tokio::signal::unix::{SignalKind, signal};
 
-use crate::{detector::AnomalyStub, probe::SyscallProbe, reporter::PlatformStub, schema::Ext};
+use crate::{
+    detector::AnomalyStub, probe::SyscallProbe, reporter::PlatformStub, schema::ExtPulsar,
+};
 
 /// Its own, so it can run next to pulsard-next.
 const PIN_DIR: &str = "/sys/fs/bpf/pulsar-example/v1";
@@ -41,7 +42,7 @@ async fn main() -> anyhow::Result<()> {
     let mut core = config.core()?;
     core.loader.pin_dir = PathBuf::from(PIN_DIR);
 
-    let running = Pulsar::<Ext>::builder(core)
+    let running = ExtPulsar::builder(core)
         .oss_defaults(&config)?
         .probe(SyscallProbe)
         .detector(AnomalyStub)
