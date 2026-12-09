@@ -45,6 +45,10 @@ pub struct ProbeSpec {
     pub objects: &'static [(BpfFeatures, &'static [u8])],
     /// The programs to attach on a kernel with the given features.
     pub programs: fn(&BpfFeatures) -> Vec<Attach>,
+    /// Iterator programs, with their target such as "task_file", to run once
+    /// after the programs are attached: they fill the probe's maps with what
+    /// existed before.
+    pub fill: &'static [(&'static str, &'static str)],
 }
 
 /// A program of the object and where to attach it.
@@ -316,6 +320,7 @@ impl Loader {
             name: probe,
             producer: ProducerId(producer),
             programs: (spec.programs)(&self.features),
+            fill: spec.fill,
             ebpf,
         })
     }
@@ -440,12 +445,18 @@ pub struct LoadedProbe {
     name: &'static str,
     producer: ProducerId,
     programs: Vec<Attach>,
+    fill: &'static [(&'static str, &'static str)],
     ebpf: Ebpf,
 }
 
 impl LoadedProbe {
     pub fn name(&self) -> &'static str {
         self.name
+    }
+
+    /// See [`ProbeSpec::fill`].
+    pub fn fill(&self) -> &'static [(&'static str, &'static str)] {
+        self.fill
     }
 
     pub fn producer(&self) -> ProducerId {

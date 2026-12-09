@@ -20,6 +20,7 @@ pub static SPEC: ProbeSpec = ProbeSpec {
     name: "file",
     objects: objects::FILE,
     programs,
+    fill: &[],
 };
 
 fn programs(features: &BpfFeatures) -> Vec<Attach> {

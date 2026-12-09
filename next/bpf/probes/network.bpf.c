@@ -217,6 +217,35 @@ static __always_inline void forget(struct sock *sk) {
   bpf_map_delete_elem(&m_sock_owner, &key);
 }
 
+// The file type bits of `i_mode`, and the type of sockets (linux/stat.h).
+#define PULSAR_S_IFMT 00170000
+#define PULSAR_S_IFSOCK 0140000
+
+// Gives sockets that existed before the probes were attached the process
+// that holds them, when userspace reads the iterator once at start. A socket
+// that a syscall gave an owner since keeps it, and of processes that share a
+// socket, the first one visited owns it.
+SEC("iter/task_file")
+int seed_socket_owners(struct bpf_iter__task_file *ctx) {
+  struct task_struct *task = ctx->task;
+  struct file *file = ctx->file;
+  if (!task || !file)
+    return 0;
+  umode_t mode = BPF_CORE_READ(file, f_inode, i_mode);
+  if ((mode & PULSAR_S_IFMT) != PULSAR_S_IFSOCK)
+    return 0;
+  // The file of a socket points to its struct socket.
+  struct socket *sock = BPF_CORE_READ(file, private_data);
+  struct sock *sk = BPF_CORE_READ(sock, sk);
+  if (!sk)
+    return 0;
+  __u64 key = sock_key(sk);
+  struct pulsar_subject subject = {};
+  pulsar_subject_fill(&subject, task);
+  bpf_map_update_elem(&m_sock_owner, &key, &subject, BPF_NOEXIST);
+  return 0;
+}
+
 // Written by hand: the function behind the hook is security_sk_free.
 #ifdef FEATURE_LSM
 SEC("lsm/sk_free_security")

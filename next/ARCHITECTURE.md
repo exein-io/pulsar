@@ -40,7 +40,6 @@ Not all modules were ported, as I wanted to have minimal working structure showc
 - Checks with clang 18: for now they run locally after the implementation, with the test suite on 5.10 and the newest kernel, built with clang 18 and with the default clang. What CI tests, and which compilers are supported, will be decided later.
 - Scratch slots, and the buffer of path components, are per CPU and assume that programs only nest. Preemption breaks this: two programs on one CPU can share a slot and emit mixed records. To be done: slots in task-local storage (from 5.11), with an owner tag checked before output. A record whose slot was taken over meanwhile is dropped and counted. On 5.10 the slots stay per CPU, with the same check.
 - Seeding the interest map at start still has a gap for processes forked meanwhile. Reading the running processes with a BPF task iterator makes it shorter. /proc is read only on kernels without BTF.
-- Sockets that existed before start have no owner until a process uses them, so their packets are unattributed. To be done: seed their owners at start with the same BPF task iterator that seeds the interest map.
 - Tests of detectors and reporters: the test suite checks only the events of the probes.
 - Tests of `btf_path` on a kernel built without BTF. The test suite only reads the running kernel's BTF from a file.
 

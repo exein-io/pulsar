@@ -25,10 +25,14 @@ use crate::{
     record::{DecodeError, Field, RecordView, tail_offset},
 };
 
+/// The iterator that gives sockets that existed before start their owner.
+pub const SEED_OWNERS_ITERATOR: &str = "seed_socket_owners";
+
 pub static SPEC: ProbeSpec = ProbeSpec {
     name: "network",
     objects: objects::NETWORK,
     programs,
+    fill: &[(SEED_OWNERS_ITERATOR, "task_file")],
 };
 
 fn programs(features: &BpfFeatures) -> Vec<Attach> {

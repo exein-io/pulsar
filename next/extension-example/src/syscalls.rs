@@ -25,6 +25,7 @@ pub static SPEC: ProbeSpec = ProbeSpec {
     name: "syscalls",
     objects: OBJECTS,
     programs,
+    fill: &[],
 };
 
 fn programs(_: &BpfFeatures) -> Vec<Attach> {

@@ -169,6 +169,15 @@ impl<P: PayloadSet, T: ThreatKindSet> PulsarBuilder<P, T> {
         for (object, _) in loaded.iter_mut().filter(|(_, lifecycle)| !*lifecycle) {
             loader.attach(object)?;
         }
+        // Not needed to run, so a kernel without BTF only loses what they
+        // would fill.
+        for (object, _) in &mut loaded {
+            for (program, target) in object.fill() {
+                if let Err(err) = loader.iterate(object, program, target) {
+                    log::warn!("{:#}", anyhow::Error::from(err));
+                }
+            }
+        }
         // Both are counted in the kernel since the objects were loaded, so
         // starting now loses no count.
         let misses = Misses::new(loaded.iter().map(|(object, _)| object))?;

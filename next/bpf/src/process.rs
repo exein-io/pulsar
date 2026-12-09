@@ -26,6 +26,7 @@ pub static SPEC: ProbeSpec = ProbeSpec {
     name: "process",
     objects: objects::PROCESS,
     programs,
+    fill: &[],
 };
 
 fn programs(features: &BpfFeatures) -> Vec<Attach> {

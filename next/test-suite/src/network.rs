@@ -23,11 +23,11 @@ use nix::{
     unistd::Pid,
 };
 use pulsar_next_core::{
-    payload::{DnsAnswer, DnsQuestion, Host, OssPayload},
+    payload::{DnsAnswer, DnsQuestion, Host},
     probe::NetworkProbe,
 };
 use pulsar_next_test_suite_harness::{
-    Test, TestResult, Verdict, Watched,
+    Test, TestResult, Watched,
     expect::{expect, only},
     helper,
     matcher::contains,
@@ -64,6 +64,9 @@ pub fn tests() -> Vec<Test> {
         Test::new("close_ipv6", || Box::pin(close("[::1]:18120"))),
         Test::new("dns_ipv4", || Box::pin(dns("127.0.0.1:18130"))),
         Test::new("dns_ipv6", || Box::pin(dns("[::1]:18140"))),
+        Test::new("socket_from_before_start", || {
+            Box::pin(socket_from_before_start("127.0.0.1:18160"))
+        }),
         Test::new("dns_query_in_cut_packet", || {
             Box::pin(dns_query_in_cut_packet("127.0.0.1:18150"))
         }),
@@ -87,9 +90,6 @@ pub fn tests() -> Vec<Test> {
         }),
         Test::new("send_after_fork", || {
             Box::pin(send_after_fork("127.0.0.1:18320"))
-        }),
-        Test::new("unattributed_socket", || {
-            Box::pin(unattributed_socket("127.0.0.1:18330"))
         }),
     ]
 }
@@ -359,6 +359,28 @@ async fn dns(address: &str) -> TestResult {
                 .questions(contains(question))
                 .answers(contains(answer)),
         ],
+    ))
+}
+
+/// A socket opened before the daemon started belongs to the process that
+/// holds it: a packet it receives before that process uses it again has the
+/// process as subject.
+async fn socket_from_before_start(address: &str) -> TestResult {
+    let address: SocketAddr = address.parse()?;
+    let receiver = UdpSocket::bind(address)?;
+    let owner = std::process::id();
+    let Watched { recording, .. } = watch_network(address, |address: SocketAddr| {
+        let sender = UdpSocket::bind(any_port(address.ip())).expect("binding");
+        sender.send_to(&MESSAGE, address).expect("sending");
+    })
+    .await?;
+    drop(receiver);
+    Ok(expect(
+        &recording,
+        &[&Receive::of(owner)
+            .source(host(address))
+            .len(MESSAGE.len())
+            .is_tcp(false)],
     ))
 }
 
@@ -688,37 +710,4 @@ async fn send_after_fork(address: &str) -> TestResult {
             &only(Receive::of(pid).source(host(address)).len(MESSAGE.len())),
         ],
     ))
-}
-
-/// A socket made before the probe was attached, and not used since, has no
-/// known owner: what it receives is unattributed.
-async fn unattributed_socket(address: &str) -> TestResult {
-    let address: SocketAddr = address.parse()?;
-    let receiver = UdpSocket::bind(address)?;
-    let Watched {
-        recording,
-        result: sender,
-        ..
-    } = watch_network(address, |address: SocketAddr| {
-        let sender = UdpSocket::bind(any_port(address.ip())).expect("binding");
-        sender.send_to(&MESSAGE, address).expect("sending");
-        sender.local_addr().expect("reading the address")
-    })
-    .await?;
-    drop(receiver);
-    let receives: Vec<_> = recording
-        .events
-        .iter()
-        .filter(|event| {
-            matches!(&event.payload, OssPayload::Receive { source, destination, .. }
-                if *source == host(address) && *destination == host(sender))
-        })
-        .collect();
-    let verdict = match receives.as_slice() {
-        [event] if event.header.subject.is_none() => Verdict::Passed,
-        _ => Verdict::Failed(format!(
-            "expected one unattributed receive from {sender} on {address}, found {receives:#?}"
-        )),
-    };
-    Ok(recording.outcome(verdict))
 }
