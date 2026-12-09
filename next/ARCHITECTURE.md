@@ -38,11 +38,6 @@ Not all modules were ported, as I wanted to have minimal working structure showc
 
 - The HTTP API and container details.
 - Checks with clang 18: for now they run locally after the implementation, with the test suite on 5.10 and the newest kernel, built with clang 18 and with the default clang. What CI tests, and which compilers are supported, will be decided later.
-- Kernels without `bpf_loop` (before 5.17) run unrolled loops, so paths follow only 20 components. A cut path keeps its end, but looks like an absolute path. To be done: no unrolled loops at all (the verifier accepts bounded loops since 5.3), and a cut path marked as cut at its start. This makes the verifier work more on kernels without `bpf_loop`. Measured on 5.10 with this change, where paths follow up to 100 components:
-  - `open_deep_path` passes, and the largest program shrinks from 11,567 to 1,488 instructions.
-  - Processed instructions (the limit is 1M): `path_rename` and `path_link` 61K → 531–544K, exec and the other file hooks about 30K → 270K, `sched_switch` 29K → 132K.
-  - Verification at start takes 2.2–2.6 s instead of 0.3 s.
-  - Kernels with `bpf_loop` are unaffected.
 - Records lost because a preempted program was skipped are counted only by the kernel, in `recursion_misses`. To be done: read it for every program each second and report it like shed records.
 - Scratch slots, and the buffer of path components, are per CPU and assume that programs only nest. Preemption breaks this: two programs on one CPU can share a slot and emit mixed records. To be done: slots in task-local storage (from 5.11), with an owner tag checked before output. A record whose slot was taken over meanwhile is dropped and counted. On 5.10 the slots stay per CPU, with the same check.
 - Seeding the interest map at start has a gap for processes forked meanwhile, and it ignores `ignore_self`, so the daemon records its own activity. To be done: seeding through a BPF task iterator, and the same rules for seeding as for the probes (the test harness then sets `ignore_self = false`, and needs a test of `ignore_self`).
@@ -55,7 +50,13 @@ Not all modules were ported, as I wanted to have minimal working structure showc
 - Should event windows and lineage be part of open pulsar, or should they only exist in EE? This draft shows how the former version could look like.
 - Currently `header.container` being `None` can mean either that process is not in a container, or that we failed to get this information. Should we distinguish those two states (have something like `Option<Option<Container>>`)?
 - Container details (name, image, digest) aren't resolved, only the engine and id from the cgroup. The current daemon looks them up on every fork and exec in a container, reading files private to the engines, which locks podman's database (#373). Should they be resolved asynchronously outside the processor, only for threats, or only in EE?
-- No unrolled loops: is the extra verifier work on kernels without `bpf_loop` acceptable (see "Not done")?
+- No loop is unrolled, so paths follow up to 100 components on every kernel (before, 20 on kernels without `bpf_loop`, before 5.17). There the verifier works more. Measured on 5.10:
+  - The largest program shrinks from 11,567 to 1,488 instructions.
+  - Processed instructions (the limit is 1M): `path_rename` and `path_link` 61K → 531–544K, exec and the other file hooks about 30K → 270K, `sched_switch` 29K → 132K.
+  - Verification at start takes 2.2–2.6 s instead of 0.3 s.
+  - Kernels with `bpf_loop` are unaffected.
+
+  Is this cost acceptable?
 - Lost lifecycle records aren't repaired: after a lost exec the image is unknown, and after a lost exit the process stays in the table until its pid is reused. Should the table be repaired (image from `/proc/<pid>/exe`, exits by comparing with `/proc`), or should it stay unknown?
 - Seeding at start: for now the plan is a BPF task iterator (#336), which makes the gap much shorter but doesn't close it. The current daemon closes it by overwriting the map and replaying the forks and execs since the probes were attached. Which should it be?
 - For now we remove ELF detection (`ElfOpened`). The current daemon reads the file again from userspace after it was opened. This is racy, and for processes in containers it reads a file from the host instead. It's off by default, and no shipped rule uses it. In the kernel it can be detected from Linux 6.19, with `bpf_dynptr_from_file` in a sleepable `file_open` LSM program. On older kernels, and with kprobes, it would be unknown. Should it stay removed, or be detected in the kernel where possible?

@@ -9,7 +9,7 @@
 
 use std::fmt::Debug;
 
-use pulsar_next_core::payload::{Argv, FileFlags, Text};
+use pulsar_next_core::payload::{Argv, Cut, FileFlags, Text};
 
 use crate::expect::Field;
 
@@ -79,7 +79,7 @@ impl Value<Option<Text>> for String {
     fn into_value(self) -> Option<Text> {
         Some(Text {
             value: self,
-            truncated: false,
+            cut: Cut::Whole,
         })
     }
 }

@@ -9,12 +9,12 @@ pub use network::NetworkProbe;
 use pulsar_next_bpf::{
     loader::ProbeSpec,
     process::{self, ProcessRecord},
-    record::{DecodeError, Field, RecordView},
+    record::{self, DecodeError, Field, RecordView},
 };
 
 use crate::{
     event::Container,
-    payload::{Argv, OssPayload, PayloadSet, Text},
+    payload::{Argv, Cut, OssPayload, PayloadSet, Text},
     table::{Lifecycle, Membership},
 };
 
@@ -95,7 +95,7 @@ impl<P: PayloadSet> Probe<P> for ProcessProbe {
                 let filename = filename.map(text);
                 let argv = argv.map(|argv| Argv {
                     args: argv.split_nul().map(String::from).collect(),
-                    truncated: argv.truncated,
+                    truncated: argv.cut != record::Cut::Whole,
                 });
                 (
                     OssPayload::Exec {
@@ -127,9 +127,22 @@ impl<P: PayloadSet> Probe<P> for ProcessProbe {
 }
 
 fn text(field: Field<'_>) -> Text {
+    let value = field.to_string_lossy();
+    let cut = match field.cut {
+        record::Cut::Whole => Cut::Whole,
+        record::Cut::Start => Cut::Start,
+        record::Cut::End => Cut::End,
+        record::Cut::Both => Cut::Both,
+    };
+    // A path cut at its start still has the separator before its first
+    // component.
+    let value = match cut {
+        Cut::Start | Cut::Both => value.strip_prefix('/').unwrap_or(&value),
+        Cut::Whole | Cut::End => &value,
+    };
     Text {
-        value: field.to_string_lossy().into_owned(),
-        truncated: field.truncated,
+        value: value.to_owned(),
+        cut,
     }
 }
 

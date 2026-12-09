@@ -15,7 +15,8 @@
       char *__cs = (s1);                                                       \
       char *__ct = (s2);                                                       \
       unsigned char __c1, __c2;                                                \
-      _Pragma("unroll") for (__u32 i = (s1_sz); i > 0; i--) {                  \
+      _Pragma("clang loop unroll(disable)") for (__u32 i = (s1_sz); i > 0;     \
+                                                 i--) {                        \
         __c1 = *__cs++;                                                        \
         __c2 = *__ct++;                                                        \
         if (__c1 != __c2) {                                                    \

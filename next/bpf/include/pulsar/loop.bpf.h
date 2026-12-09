@@ -15,13 +15,17 @@
 // verifier. For some reason, having this double call to the same non-inline
 // function seems to cause issues.
 #ifdef FEATURE_BPF_LOOP
-#define LOOP(max_iterations, max_unroll, callback_fn, ctx)                     \
+#define LOOP(max_iterations, callback_fn, ctx)                                 \
   bpf_loop(max_iterations, callback_fn, ctx, 0);
 #else
 // On kernel <= 5.13 taking the address of a function results in a verifier
 // error, even if inside a dead-code elimination branch.
-#define LOOP(max_iterations, max_unroll, callback_fn, ctx)                     \
-  _Pragma("unroll") for (int i = 0; i < max_unroll; i++) {                     \
+//
+// A bounded loop, not unrolled: the verifier walks every iteration, as it
+// would an unrolled copy, but the body is emitted once.
+#define LOOP(max_iterations, callback_fn, ctx)                                 \
+  _Pragma("clang loop unroll(disable)") for (u32 i = 0; i < (max_iterations);  \
+                                             i++) {                            \
     if (callback_fn(i, ctx) == LOOP_STOP)                                      \
       break;                                                                   \
   }

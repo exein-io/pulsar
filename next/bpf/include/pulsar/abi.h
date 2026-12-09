@@ -87,8 +87,13 @@ struct pulsar_record_header {
 enum pulsar_field_status {
   PULSAR_FIELD_MISSING = 0,
   PULSAR_FIELD_PRESENT = 1,
-  // Only part of the value could be read.
+  // Only the beginning of the value could be read.
   PULSAR_FIELD_TRUNCATED = 2,
+  // Only the end of the value could be read, like the path of a walk that
+  // stopped before the root.
+  PULSAR_FIELD_TRUNCATED_START = 3,
+  // Only a middle part of the value could be read.
+  PULSAR_FIELD_TRUNCATED_BOTH = 4,
 };
 
 // A variable-size field: `len` bytes at offset `start` of the tail bytes.

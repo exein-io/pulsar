@@ -15,7 +15,7 @@ use pulsar_next_bpf::{
     abi::pulsar_subject,
     loader::{Loader, LoaderConfig},
     process::{self, ProcessRecord},
-    record::{Field, RecordView},
+    record::{Cut, Field, RecordView},
     ring::{LossCounters, LossCursor, Record, Ring},
 };
 use tokio::sync::mpsc;
@@ -139,7 +139,7 @@ fn line(view: &RecordView, record: &ProcessRecord) -> String {
 fn field(field: &Option<Field>) -> String {
     match field {
         None => "?".to_string(),
-        Some(field) if field.truncated => format!("{}...", field.to_string_lossy()),
+        Some(field) if field.cut != Cut::Whole => format!("{}...", field.to_string_lossy()),
         Some(field) => field.to_string_lossy().into_owned(),
     }
 }

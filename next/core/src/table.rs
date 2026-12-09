@@ -16,7 +16,7 @@ use std::{
 
 use crate::{
     event::{Container, Event, Header, ProcessId, Subject},
-    payload::{Argv, Text},
+    payload::{Argv, Cut, Text},
     seed::SeedProcess,
     threat::{Ancestor, ProcessSnapshot},
     time::boot_to_system,
@@ -268,7 +268,7 @@ impl<P> ProcessTable<P> {
             node.exact_start = false;
             node.image = process.image.map(|image| Text {
                 value: image,
-                truncated: false,
+                cut: Cut::Whole,
             });
             node.membership = process.membership;
             node.uid = Some(process.uid);

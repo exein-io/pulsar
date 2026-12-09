@@ -17,9 +17,11 @@
 char LICENSE[] SEC("license") = "GPL v2";
 
 #define MAX_ORPHANS 45
-#define MAX_ORPHANS_UNROLL 30
 
 #define MAX_PENDING_DEAD_PARENTS 30
+
+// Dead parents whose orphans one sched_switch handles.
+#define MAX_ADOPTIONS_PER_SWITCH 5
 
 #define MAX_CONTAINER_RUNTIMES 8
 
@@ -380,7 +382,7 @@ static __always_inline void collect_orphans(pid_t tgid, struct task_struct *p) {
   c.pending.dead_parent = tgid;
   c.pending.timestamp = bpf_ktime_get_ns();
 
-  LOOP(MAX_ORPHANS, MAX_ORPHANS_UNROLL, loop_collect_orphan, &c);
+  LOOP(MAX_ORPHANS, loop_collect_orphan, &c);
   // Log a warning if we couln't process all children
   if (c.next != c.last) {
     LOG_ERROR("Couldn't iterate all children. Too many of them");
@@ -461,8 +463,8 @@ int BPF_PROG(sched_switch) {
   struct ctx_orphan_adopted c;
   pid_t first = 0;
 
-#pragma unroll 5
-  for (int i = 0; i < 5; i++) {
+#pragma clang loop unroll(disable)
+  for (int i = 0; i < MAX_ADOPTIONS_PER_SWITCH; i++) {
     if (bpf_map_pop_elem(&orphans_map, &c.pending)) {
       break;
     }
@@ -485,7 +487,7 @@ int BPF_PROG(sched_switch) {
       // push the item back
       bpf_map_push_elem(&orphans_map, &c.pending, 0);
     } else {
-      LOOP(MAX_ORPHANS, MAX_ORPHANS_UNROLL, loop_orphan_adopted, &c);
+      LOOP(MAX_ORPHANS, loop_orphan_adopted, &c);
     }
   }
   return 0;

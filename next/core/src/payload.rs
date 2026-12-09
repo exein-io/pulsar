@@ -248,28 +248,45 @@ crate::__oss_payload! { oss [
 #[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct Text {
     pub value: String,
-    pub truncated: bool,
+    pub cut: Cut,
+}
+
+/// The ends of a value that are missing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Cut {
+    #[default]
+    Whole,
+    /// Only the end was read, like the path of a walk that stopped before
+    /// the root. Such a path doesn't start with `/`, so it can't be taken for
+    /// an absolute one.
+    Start,
+    End,
+    Both,
+}
+
+impl Cut {
+    fn marks(self) -> (&'static str, &'static str) {
+        match self {
+            Cut::Whole => ("", ""),
+            Cut::Start => ("...", ""),
+            Cut::End => ("", "..."),
+            Cut::Both => ("...", "..."),
+        }
+    }
 }
 
 impl fmt::Debug for Text {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{:?}{}",
-            self.value,
-            if self.truncated { "..." } else { "" }
-        )
+        let (start, end) = self.cut.marks();
+        write!(f, "{start}{:?}{end}", self.value)
     }
 }
 
 impl fmt::Display for Text {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{}{}",
-            self.value,
-            if self.truncated { "..." } else { "" }
-        )
+        let (start, end) = self.cut.marks();
+        write!(f, "{start}{}{end}", self.value)
     }
 }
 
@@ -280,7 +297,7 @@ impl Validatron for Text {
                 Box::new(|s| {
                     Ok(Text {
                         value: s.to_string(),
-                        truncated: false,
+                        cut: Cut::Whole,
                     })
                 }),
                 Box::new(|op| match op {

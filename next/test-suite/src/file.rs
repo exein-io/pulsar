@@ -19,7 +19,7 @@ use nix::{
     sys::stat::Mode,
 };
 use pulsar_next_core::{
-    payload::{FileFlags, Text},
+    payload::{Cut, FileFlags, Text},
     probe::FileProbe,
 };
 use pulsar_next_test_suite_harness::{
@@ -50,11 +50,15 @@ pub fn tests() -> Vec<Test> {
         Test::new("create_in_mount", || Box::pin(create_in_mount())),
         Test::new("open_deep_path", || Box::pin(open_deep_path())),
         Test::new("open_too_deep_path", || Box::pin(open_too_deep_path())),
+        Test::new("open_long_path", || Box::pin(open_long_path())),
     ]
 }
 
 /// `MAX_PATH_COMPONENTS` of `get_path.bpf.h`: deeper paths are cut.
 const MAX_PATH_COMPONENTS: usize = 100;
+
+/// `HALF_BUFFER_MASK` of `buffer.bpf.h`: a path that reaches it is cut.
+const HALF_BUFFER_MASK: usize = 16384 / 2 - 1;
 
 /// Runs `f(args)` in a helper while a daemon with the file probe watches.
 async fn watch_files<A, R, F>(args: A, f: F) -> anyhow::Result<Watched<R>>
@@ -350,7 +354,8 @@ async fn open_deep_path() -> TestResult {
     ))
 }
 
-/// A path of more components than the probe follows is marked truncated.
+/// A path of more components than the probe follows keeps its end, marked as
+/// cut at its start, so it doesn't look absolute.
 async fn open_too_deep_path() -> TestResult {
     let path = deep_file(&test_dir("open_too_deep_path")?, MAX_PATH_COMPONENTS)?;
     let Watched { recording, pid, .. } = watch_files(path.clone(), |path: String| {
@@ -360,9 +365,55 @@ async fn open_too_deep_path() -> TestResult {
     Ok(expect(
         &recording,
         &[&FileOpened::of(pid)
-            .filename(satisfies("truncated", |filename: &Option<Text>| {
-                filename.as_ref().is_some_and(|text| text.truncated)
-            }))
+            .filename(satisfies(
+                "its end, cut at its start",
+                move |filename: &Option<Text>| {
+                    filename.as_ref().is_some_and(|text| {
+                        text.cut == Cut::Start
+                            && !text.value.starts_with('/')
+                            && path.ends_with(&format!("/{}", text.value))
+                    })
+                },
+            ))
+            .flags(opened_with(O_RDONLY))],
+    ))
+}
+
+/// A path longer than the buffer keeps its beginning, marked as cut at its
+/// end.
+async fn open_long_path() -> TestResult {
+    // Under NAME_MAX, and few enough to follow, but together past the buffer.
+    const NAME_LEN: usize = 250;
+    const DEPTH: usize = 2 * HALF_BUFFER_MASK / NAME_LEN;
+    let dir = test_dir("open_long_path")?.to_string_lossy().into_owned();
+    let name = "l".repeat(NAME_LEN);
+    let path = format!("{dir}/{}/file", vec![name.as_str(); DEPTH].join("/"));
+    // The path is longer than PATH_MAX, so it is built and opened one
+    // directory at a time.
+    let Watched { recording, pid, .. } =
+        watch_files((dir, name), |(dir, name): (String, String)| {
+            nix::unistd::chdir(dir.as_str()).expect("entering the test directory");
+            for _ in 0..DEPTH {
+                fs::create_dir(&name).expect("creating a directory");
+                nix::unistd::chdir(name.as_str()).expect("entering a directory");
+            }
+            fs::write("file", b"").expect("creating the file");
+            fs::File::open("file").expect("opening the file");
+        })
+        .await?;
+    Ok(expect(
+        &recording,
+        &[&FileOpened::of(pid)
+            .filename(satisfies(
+                "its beginning, cut at its end",
+                move |filename: &Option<Text>| {
+                    filename.as_ref().is_some_and(|text| {
+                        text.cut == Cut::End
+                            && text.value.len() < path.len()
+                            && path.starts_with(&text.value)
+                    })
+                },
+            ))
             .flags(opened_with(O_RDONLY))],
     ))
 }

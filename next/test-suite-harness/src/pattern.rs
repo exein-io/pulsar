@@ -199,7 +199,7 @@ mod tests {
 
     use pulsar_next_core::{
         event::{Event, Header, Subject},
-        payload::{Argv, Text},
+        payload::{Argv, Cut, Text},
         processor::Stats,
     };
 
@@ -235,7 +235,7 @@ mod tests {
             }),
             image: Some(Text {
                 value: "/usr/bin/true".to_owned(),
-                truncated: false,
+                cut: Cut::Whole,
             }),
             container: None,
             fork_time: None,
@@ -261,7 +261,7 @@ mod tests {
             TestPayload::Exec {
                 filename: Some(Text {
                     value: "/usr/bin/true".to_owned(),
-                    truncated: false,
+                    cut: Cut::Whole,
                 }),
                 argc: 2,
                 argv: Some(Argv {

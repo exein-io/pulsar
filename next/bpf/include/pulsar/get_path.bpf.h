@@ -44,7 +44,6 @@
 //
 
 #define MAX_PATH_COMPONENTS 100
-#define MAX_PATH_UNROLL 20
 
 // Array of path components which is kept inside `struct ctx_get_path`.
 // bpf_loop requires `ctx_get_path` to be a stack variable, but that prevents
@@ -149,6 +148,9 @@ static __always_inline long loop_get_dentry_name(u32 i, void *callback_ctx) {
 static __always_inline long loop_append_path_component(u32 i,
                                                        void *callback_ctx) {
   struct ctx_get_path *c = callback_ctx;
+  // The buffer is full: the rest would only be cut again.
+  if (c->index->status == PULSAR_FIELD_TRUNCATED)
+    return LOOP_STOP;
   int t = c->components->total_components - i - 1;
   if (t < 0 || t >= MAX_PATH_COMPONENTS)
     return LOOP_STOP;
@@ -160,8 +162,9 @@ static __always_inline long loop_append_path_component(u32 i,
 }
 
 // Copy to buffer/index the path of the file pointed by dentry/path. A path
-// whose walk failed is marked missing; one that lost components is marked
-// truncated.
+// whose walk failed is marked missing. One whose walk stopped before the root
+// keeps its end and is marked truncated at its start, and one longer than the
+// buffer keeps its beginning and is marked truncated.
 static void get_path_str(struct path *path, struct pulsar_buffer *buffer,
                          struct pulsar_buffer_index *index) {
 
@@ -182,10 +185,13 @@ static void get_path_str(struct path *path, struct pulsar_buffer *buffer,
   c.reached_root = false;
   c.failed = false;
   c.dropped = false;
-  LOOP(MAX_PATH_COMPONENTS, MAX_PATH_UNROLL, loop_get_dentry_name, &c);
-  LOOP(MAX_PATH_COMPONENTS, MAX_PATH_UNROLL, loop_append_path_component, &c);
+  LOOP(MAX_PATH_COMPONENTS, loop_get_dentry_name, &c);
+  LOOP(MAX_PATH_COMPONENTS, loop_append_path_component, &c);
   if (c.failed)
     index->status = PULSAR_FIELD_MISSING;
-  else if (!c.reached_root || c.dropped)
-    buffer_index_mark(buffer, index, PULSAR_FIELD_TRUNCATED, 0);
+  else if ((!c.reached_root || c.dropped) && index->len > 0)
+    // The walk stopped before the root: what was read is the path's end.
+    index->status = index->status == PULSAR_FIELD_TRUNCATED
+                        ? PULSAR_FIELD_TRUNCATED_BOTH
+                        : PULSAR_FIELD_TRUNCATED_START;
 }

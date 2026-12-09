@@ -16,7 +16,8 @@ use crate::{
     ProducerId,
     abi::{
         PULSAR_F_UNATTRIBUTED, PULSAR_FIELD_MISSING, PULSAR_FIELD_PRESENT, PULSAR_FIELD_TRUNCATED,
-        pulsar_buffer_index, pulsar_record_header, pulsar_subject, pulsar_tail,
+        PULSAR_FIELD_TRUNCATED_BOTH, PULSAR_FIELD_TRUNCATED_START, pulsar_buffer_index,
+        pulsar_record_header, pulsar_subject, pulsar_tail,
     },
 };
 
@@ -128,10 +129,12 @@ pub struct Tail<'a> {
 impl<'a> Tail<'a> {
     /// The field `index` points to, or `None` when the probe couldn't read it.
     pub fn field(&self, index: &pulsar_buffer_index) -> Result<Option<Field<'a>>, DecodeError> {
-        let truncated = match u32::from(index.status) {
+        let cut = match u32::from(index.status) {
             PULSAR_FIELD_MISSING => return Ok(None),
-            PULSAR_FIELD_PRESENT => false,
-            PULSAR_FIELD_TRUNCATED => true,
+            PULSAR_FIELD_PRESENT => Cut::Whole,
+            PULSAR_FIELD_TRUNCATED => Cut::End,
+            PULSAR_FIELD_TRUNCATED_START => Cut::Start,
+            PULSAR_FIELD_TRUNCATED_BOTH => Cut::Both,
             status => return Err(DecodeError::FieldStatus(status)),
         };
         let start = usize::from(index.start);
@@ -142,15 +145,24 @@ impl<'a> Tail<'a> {
                 tail: self.data.len(),
             },
         )?;
-        Ok(Some(Field { bytes, truncated }))
+        Ok(Some(Field { bytes, cut }))
     }
 }
 
-/// A variable-size field. When `truncated`, `bytes` is only its beginning.
+/// A variable-size field, of which `bytes` may be only a part.
 #[derive(Clone, Copy, Debug)]
 pub struct Field<'a> {
     pub bytes: &'a [u8],
-    pub truncated: bool,
+    pub cut: Cut,
+}
+
+/// The ends of a field's value that are missing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cut {
+    Whole,
+    Start,
+    End,
+    Both,
 }
 
 impl<'a> Field<'a> {
