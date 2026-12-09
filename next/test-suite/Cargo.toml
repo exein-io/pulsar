@@ -29,3 +29,4 @@ nix = { workspace = true, features = [
 pulsar-next-core = { workspace = true }
 pulsar-next-test-suite-harness = { workspace = true }
 serde = { workspace = true }
+tokio = { workspace = true, features = ["time"] }

@@ -94,6 +94,8 @@ impl<P: PayloadSet> TestDaemon<P> {
     ) -> anyhow::Result<Self> {
         let mut config = CoreConfig::default();
         config.loader.pin_dir = PIN_DIR.into();
+        // Helpers run this binary, which is the daemon's own.
+        config.filtering.ignore_self = false;
         configure(&mut config);
         let (collected, events) = mpsc::unbounded_channel();
         let running = probes(Pulsar::builder(config))
@@ -116,6 +118,18 @@ impl<P: PayloadSet> TestDaemon<P> {
     pub fn read_timeout(mut self, timeout: Duration) -> Self {
         self.read_timeout = timeout;
         self
+    }
+
+    /// Stops the daemon now, and returns every event read until then. Records
+    /// still in the ring are not read.
+    pub async fn stop(mut self) -> anyhow::Result<Recording<P>> {
+        self.shutdown.send(()).ok();
+        let stats = self.running.await??;
+        let mut events = Vec::new();
+        while let Ok(event) = self.events.try_recv() {
+            events.push(event);
+        }
+        Ok(Recording { events, stats })
     }
 
     /// Stops the daemon once the exit of `pid` was read, and returns every

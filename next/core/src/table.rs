@@ -16,7 +16,7 @@ use std::{
 
 use crate::{
     event::{Container, Event, Header, ProcessId, Subject},
-    payload::{Argv, Cut, Text},
+    payload::{Argv, Text},
     seed::SeedProcess,
     threat::{Ancestor, ProcessSnapshot},
     time::boot_to_system,
@@ -252,7 +252,7 @@ impl<P> ProcessTable<P> {
         node.window.push_back((lost, event.clone()));
     }
 
-    /// Adds processes read from /proc, in parent-first order. Processes the
+    /// Adds processes running at start, in parent-first order. Processes the
     /// stream already told about are left alone.
     pub fn seed(&mut self, processes: Vec<SeedProcess>) {
         for process in processes {
@@ -261,15 +261,12 @@ impl<P> ProcessTable<P> {
             }
             let id = ProcessId {
                 pid: process.pid,
-                start_time: process.start_ticks * self.tick_ns,
+                start_time: process.start_time,
             };
             let parent = self.live(process.ppid).map(|parent| parent.id);
             let mut node = Node::new(id, process.ppid, parent);
-            node.exact_start = false;
-            node.image = process.image.map(|image| Text {
-                value: image,
-                cut: Cut::Whole,
-            });
+            node.exact_start = process.exact_start;
+            node.image = process.image;
             node.membership = process.membership;
             node.uid = Some(process.uid);
             node.gid = Some(process.gid);

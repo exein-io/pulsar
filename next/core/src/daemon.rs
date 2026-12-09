@@ -96,11 +96,14 @@ impl<P: PayloadSet, T: ThreatKindSet> PulsarBuilder<P, T> {
     /// 2. Start reading the ring and the processor.
     /// 3. Install the image rules, with Pulsar itself ignored.
     /// 4. Attach the lifecycle probes.
-    /// 5. Read /proc into the interest map and the process table; the stream
-    ///    already knows the processes started since step 4.
+    /// 5. Read the running processes into the interest map and the process
+    ///    table, with the process probe's iterator (or from /proc on kernels
+    ///    without BTF); the stream already knows the processes started since
+    ///    step 4.
     /// 6. Attach the other probes, then start the reporters.
     pub async fn build(mut self) -> anyhow::Result<Pulsar<P, T>> {
-        // Lifecycle probes first: they must be attached before /proc is read.
+        // Lifecycle probes first: they must be attached before the running
+        // processes are read.
         self.probes.sort_by_key(|probe| !probe.reports_lifecycle());
         let config = self.config;
 
@@ -134,18 +137,34 @@ impl<P: PayloadSet, T: ThreatKindSet> PulsarBuilder<P, T> {
             .iter_mut()
             .find(|(_, lifecycle)| *lifecycle)
             .map(|(object, _)| object);
-        let rules = match lifecycle_object {
-            Some(object) => Some(install_rules(object, &config.filtering).await?),
+        let rules = image_rules(&config.filtering).await?;
+        let rule_map = match lifecycle_object {
+            Some(object) => Some(install_rules(object, &config.filtering, &rules)?),
             None => None,
         };
         for (object, _) in loaded.iter_mut().filter(|(_, lifecycle)| *lifecycle) {
             loader.attach(object)?;
         }
-        let processes = tokio::task::spawn_blocking(seed::read_proc).await??;
-        if let Some((object, _)) = loaded.iter_mut().find(|(_, lifecycle)| *lifecycle) {
-            seed::seed_interest(object.ebpf_mut(), &config.filtering, &processes)?;
-        }
-        log::info!("{} running processes read from /proc", processes.len());
+        let lifecycle_object = loaded
+            .iter_mut()
+            .find(|(_, lifecycle)| *lifecycle)
+            .map(|(object, _)| object);
+        let processes = match lifecycle_object {
+            Some(object) => match seed::read_processes(&loader, object) {
+                Ok(processes) => {
+                    seed::seed_interest(object.ebpf_mut(), &config.filtering, &rules, &processes)?;
+                    processes
+                }
+                Err(err) => {
+                    log::warn!("reading processes with an iterator: {err:#}; reading /proc");
+                    let processes = tokio::task::spawn_blocking(seed::read_proc).await??;
+                    seed::seed_interest(object.ebpf_mut(), &config.filtering, &rules, &processes)?;
+                    processes
+                }
+            },
+            None => tokio::task::spawn_blocking(seed::read_proc).await??,
+        };
+        log::info!("{} running processes read", processes.len());
         inputs.send(Input::Seed(processes)).await?;
         for (object, _) in loaded.iter_mut().filter(|(_, lifecycle)| !*lifecycle) {
             loader.attach(object)?;
@@ -162,7 +181,7 @@ impl<P: PayloadSet, T: ThreatKindSet> PulsarBuilder<P, T> {
             .collect();
         Ok(Pulsar {
             loader,
-            _rules: rules,
+            _rules: rule_map,
             objects: loaded.into_iter().map(|(object, _)| object).collect(),
             ingest,
             losses,
@@ -248,12 +267,9 @@ fn skipped(before: &[u64], now: &[u64]) -> Vec<(usize, u64)> {
         .collect()
 }
 
-/// The returned map must outlive the programs: it is taken out of the object,
-/// and the programs, loaded at attach, refer to it by its file descriptor.
-async fn install_rules(
-    object: &mut LoadedProbe,
-    config: &FilteringConfig,
-) -> anyhow::Result<RuleMap> {
+/// The image rules of `config`, with Pulsar itself ignored when it says so.
+/// The probes apply them at exec, and the seeding to running processes.
+async fn image_rules(config: &FilteringConfig) -> anyhow::Result<Vec<Rule>> {
     let mut rules = config.rules.clone();
     if config.ignore_self {
         let exe = tokio::fs::read_link("/proc/self/exe")
@@ -265,9 +281,19 @@ async fn install_rules(
             track: false,
         });
     }
+    Ok(rules)
+}
+
+/// The returned map must outlive the programs: it is taken out of the object,
+/// and the programs, loaded at attach, refer to it by its file descriptor.
+fn install_rules(
+    object: &mut LoadedProbe,
+    config: &FilteringConfig,
+    rules: &[Rule],
+) -> anyhow::Result<RuleMap> {
     let mut map = RuleMap::load(object.ebpf_mut(), &config.rule_map_name)?;
     map.clear()?;
-    map.install(&rules)?;
+    map.install(rules)?;
     Ok(map)
 }
 

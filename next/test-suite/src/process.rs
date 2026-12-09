@@ -14,10 +14,13 @@ use nix::{
     sys::{prctl, wait::waitpid},
     unistd::{Gid, Pid, SysconfVar, Uid, getgid, getpid, getppid, getuid, setgid, setuid, sysconf},
 };
-use pulsar_next_core::payload::Argv;
+use pulsar_next_core::{
+    payload::{Argv, OssPayload},
+    probe::{FileProbe, ProcessProbe},
+};
 use pulsar_next_test_suite_harness::{
-    Test, TestResult, Verdict, Watched,
-    daemon::TestDaemon,
+    Outcome, Test, TestResult, Verdict, Watched,
+    daemon::{TestDaemon, subject_pid},
     expect::{expect, expect_lost, only},
     helper::{self, Helper},
     pattern::{ChangeParent, CredentialsChange, Exec, Exit, Fork},
@@ -47,6 +50,7 @@ pub fn tests() -> Vec<Test> {
         }),
         Test::new("seeded_image", || Box::pin(seeded_image())),
         Test::new("lost_records", || Box::pin(lost_records())),
+        Test::new("ignore_self", || Box::pin(ignore_self())),
         Test::new("seeding_gap", || Box::pin(seeding_gap())).expected_failure(
             "children an ignored process forks between the attach of the probes and \
              the read of /proc stay tracked",
@@ -446,6 +450,55 @@ impl Drop for Killed {
         self.0.kill().ok();
         self.0.wait().ok();
     }
+}
+
+/// How long a daemon gets to read what a test did, when no event of the test
+/// can mark the end.
+const SETTLE: Duration = Duration::from_millis(500);
+
+/// With `ignore_self`, Pulsar's own process isn't tracked, though it was
+/// running before the probes were attached. Without it, the same open is
+/// recorded, which shows it would have been seen.
+async fn ignore_self() -> TestResult {
+    let path = std::env::temp_dir().join("pulsar-next-ignore-self");
+    std::fs::write(&path, b"")?;
+    let path = path.to_string_lossy().into_owned();
+    let pid = getpid().as_raw() as u32;
+    let mut seen = Vec::new();
+    let mut outcome = Outcome {
+        verdict: Verdict::Passed,
+        lost: 0,
+        shed: 0,
+        missed: 0,
+        invalid: 0,
+    };
+    for ignore_self in [false, true] {
+        let daemon = TestDaemon::start_with(
+            |config| config.filtering.ignore_self = ignore_self,
+            |pulsar| pulsar.probe(ProcessProbe).probe(FileProbe),
+        )
+        .await?;
+        std::fs::File::open(&path)?;
+        tokio::time::sleep(SETTLE).await;
+        let recording = daemon.stop().await?;
+        let opened = recording.events.iter().any(|event| {
+            subject_pid(event) == Some(pid)
+                && matches!(&event.payload, OssPayload::FileOpened { filename: Some(filename), .. }
+                    if filename.value == path)
+        });
+        seen.push(opened);
+        let stats = &recording.stats;
+        outcome.lost += stats.lost;
+        outcome.shed += stats.shed.total();
+        outcome.missed += stats.missed;
+        outcome.invalid += stats.invalid;
+    }
+    outcome.verdict = match seen.as_slice() {
+        [true, false] => Verdict::Passed,
+        [false, _] => Verdict::Failed("the open wasn't seen without ignore_self".to_owned()),
+        _ => Verdict::Failed("the open was seen with ignore_self".to_owned()),
+    };
+    Ok(outcome)
 }
 
 /// A process ignored with its children forks while the daemon starts: none of

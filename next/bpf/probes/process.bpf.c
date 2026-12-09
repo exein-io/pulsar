@@ -39,6 +39,7 @@ GLOBAL_INTEREST_MAP_DECLARATION;
 MAP_RULES(m_rules);
 
 PULSAR_SCRATCH_TYPE(pulsar_process_exec);
+PULSAR_SCRATCH_TYPE(pulsar_process_seed);
 
 struct pending_dead_process {
   // Pid of the dead process who left orphans
@@ -338,6 +339,41 @@ int BPF_PROG(sched_process_exec, struct task_struct *p, pid_t old_pid,
 
   PULSAR_OUTPUT(rec);
 
+  return 0;
+}
+
+// Writes a seed record for every process when userspace reads the iterator,
+// once at start, to fill the process table and the interest map.
+SEC("iter/task")
+int seed_processes(struct bpf_iter__task *ctx) {
+  struct task_struct *task = ctx->task;
+  if (!task)
+    return 0;
+  // One record per process: the thread group leader's.
+  if (BPF_CORE_READ(task, pid) != BPF_CORE_READ(task, tgid))
+    return 0;
+
+  struct container_id_buffer c_id_buf;
+  // Zeroed because the whole name is copied into the record.
+  __builtin_memset(&c_id_buf, 0, sizeof(c_id_buf));
+  int container_engine = get_container_info(task, &c_id_buf);
+
+  struct pulsar_process_seed_scratch *rec =
+      PULSAR_SCRATCH(struct pulsar_process_seed_scratch, PULSAR_CLASS_LIFECYCLE,
+                     PULSAR_PROCESS_SEED, task);
+  if (!rec)
+    return 0;
+  fill_container(&rec->body.container, &rec->body.missing, container_engine,
+                 &c_id_buf);
+  // Kernel threads have no executable: their image stays missing.
+  struct file *exe = BPF_CORE_READ(task, mm, exe_file);
+  if (exe) {
+    struct path path = BPF_CORE_READ(exe, f_path);
+    get_path_str(&path, &rec->buffer, &rec->body.image);
+  } else {
+    buffer_index_init(&rec->buffer, &rec->body.image);
+  }
+  PULSAR_SEQ_OUTPUT(ctx->meta->seq, rec);
   return 0;
 }
 

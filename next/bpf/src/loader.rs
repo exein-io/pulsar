@@ -5,13 +5,16 @@
 //! one, extensions included, reuses them by name.
 
 use std::{
-    fs, io,
+    fs,
+    io::{self, Read},
     path::{Path, PathBuf},
 };
 
 use aya::{
     Btf, Ebpf, EbpfError, EbpfLoader, Endianness,
-    programs::{CgroupAttachMode, CgroupSkb, CgroupSkbAttachType, KProbe, Lsm, RawTracePoint},
+    programs::{
+        CgroupAttachMode, CgroupSkb, CgroupSkbAttachType, Iter, KProbe, Lsm, RawTracePoint,
+    },
     util::{KernelVersion, online_cpus},
 };
 use bpf_feature_autodetect::autodetect_features;
@@ -157,6 +160,13 @@ pub fn default_ring_size() -> u32 {
 pub enum LoadError {
     #[error("raising the memlock limit")]
     Memlock(#[source] nix::Error),
+    #[error("{probe}: running the iterator {program}")]
+    Iterate {
+        probe: &'static str,
+        program: &'static str,
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
     #[error("ring size {0} is not a power of two multiple of the page size")]
     RingSize(u32),
     #[error("shed threshold {0}% is above 100%")]
@@ -366,6 +376,43 @@ impl Loader {
             }
         }
         Ok(())
+    }
+
+    /// Runs the iterator `program` of `probe` over `target`, such as "task"
+    /// or "task_file", and returns what it wrote. Needs the BTF in the
+    /// kernel.
+    pub fn iterate(
+        &self,
+        probe: &mut LoadedProbe,
+        program: &'static str,
+        target: &str,
+    ) -> Result<Vec<u8>, LoadError> {
+        let name = probe.name;
+        let failed = |source: Box<dyn std::error::Error + Send + Sync>| LoadError::Iterate {
+            probe: name,
+            program,
+            source,
+        };
+        let iter: &mut Iter = probe
+            .ebpf
+            .program_mut(program)
+            .ok_or_else(|| LoadError::ProgramNotFound {
+                probe: name,
+                program,
+            })?
+            .try_into()
+            .map_err(|err| failed(Box::new(err)))?;
+        if iter.fd().is_err() {
+            iter.load(target, &self.btf)
+                .map_err(|err| failed(Box::new(err)))?;
+        }
+        let link = iter.attach().map_err(|err| failed(Box::new(err)))?;
+        let link = iter.take_link(link).map_err(|err| failed(Box::new(err)))?;
+        let mut file = link.into_file().map_err(|err| failed(Box::new(err)))?;
+        let mut written = Vec::new();
+        file.read_to_end(&mut written)
+            .map_err(|err| failed(Box::new(err)))?;
+        Ok(written)
     }
 
     /// Removes the pins. Maps stay alive while something still uses them.

@@ -120,6 +120,38 @@ impl<'a> RecordView<'a> {
     }
 }
 
+/// The records of `bytes`, written one after the other, like the output of an
+/// iterator program.
+pub fn records(mut bytes: &[u8]) -> impl Iterator<Item = Result<RecordView<'_>, DecodeError>> {
+    std::iter::from_fn(move || {
+        if bytes.is_empty() {
+            return None;
+        }
+        let size = match pulsar_record_header::read_from_prefix(bytes) {
+            Ok((header, _)) => header.size as usize,
+            Err(_) => {
+                let len = bytes.len();
+                bytes = &[];
+                return Some(Err(DecodeError::Short {
+                    len,
+                    needed: HEADER_SIZE,
+                }));
+            }
+        };
+        if !(HEADER_SIZE..=bytes.len()).contains(&size) {
+            let ring = bytes.len();
+            bytes = &[];
+            return Some(Err(DecodeError::SizeMismatch {
+                header: size as u32,
+                ring,
+            }));
+        }
+        let (record, rest) = bytes.split_at(size);
+        bytes = rest;
+        Some(RecordView::parse(record))
+    })
+}
+
 /// The bytes after the body of a variable-size record.
 #[derive(Clone, Copy)]
 pub struct Tail<'a> {

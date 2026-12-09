@@ -10,6 +10,7 @@ enum pulsar_process_kind {
   PULSAR_PROCESS_EXIT = 3,
   PULSAR_PROCESS_CHANGE_PARENT = 4,
   PULSAR_PROCESS_CREDS_CHANGE = 5,
+  PULSAR_PROCESS_SEED = 6,
 };
 
 // `missing` bits of fork and exec.
@@ -101,4 +102,19 @@ struct pulsar_process_creds_change {
 struct pulsar_process_creds_change_record {
   struct pulsar_record_header header;
   struct pulsar_process_creds_change body;
+};
+
+// Variable size. A process that was running when Pulsar started, written by
+// the seeding iterator instead of into the ring. `image` is the path of its
+// executable.
+struct pulsar_process_seed {
+  __u32 missing;
+  struct pulsar_buffer_index image;
+  struct pulsar_container container;
+};
+
+struct pulsar_process_seed_record {
+  struct pulsar_record_header header;
+  struct pulsar_process_seed body;
+  struct pulsar_tail tail;
 };

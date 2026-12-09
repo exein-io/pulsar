@@ -9,14 +9,18 @@ use crate::{
         PULSAR_CONTAINER_DOCKER, PULSAR_CONTAINER_NONE, PULSAR_CONTAINER_PODMAN,
         PULSAR_PROCESS_CHANGE_PARENT, PULSAR_PROCESS_CREDS_CHANGE, PULSAR_PROCESS_EXEC,
         PULSAR_PROCESS_EXIT, PULSAR_PROCESS_FORK, PULSAR_PROCESS_MISSING_CONTAINER,
-        PULSAR_PROCESS_MISSING_NAMESPACES, pulsar_container, pulsar_namespaces,
-        pulsar_process_change_parent, pulsar_process_creds_change, pulsar_process_exec,
-        pulsar_process_exec_record, pulsar_process_exit, pulsar_process_fork,
+        PULSAR_PROCESS_MISSING_NAMESPACES, PULSAR_PROCESS_SEED, pulsar_container,
+        pulsar_namespaces, pulsar_process_change_parent, pulsar_process_creds_change,
+        pulsar_process_exec, pulsar_process_exec_record, pulsar_process_exit, pulsar_process_fork,
+        pulsar_process_seed, pulsar_process_seed_record,
     },
     loader::{Attach, ProbeSpec},
     objects,
     record::{DecodeError, Field, RecordView, tail_offset},
 };
+
+/// The iterator that writes a [`ProcessRecord::Seed`] for every process.
+pub const SEED_ITERATOR: &str = "seed_processes";
 
 pub static SPEC: ProbeSpec = ProbeSpec {
     name: "process",
@@ -49,6 +53,8 @@ fn programs(features: &BpfFeatures) -> Vec<Attach> {
 
 const _: () =
     assert!(tail_offset::<pulsar_process_exec>() == offset_of!(pulsar_process_exec_record, tail));
+const _: () =
+    assert!(tail_offset::<pulsar_process_seed>() == offset_of!(pulsar_process_seed_record, tail));
 
 pub type Namespaces = pulsar_namespaces;
 
@@ -89,6 +95,11 @@ pub enum ProcessRecord<'a> {
         uid: u32,
         gid: u32,
     },
+    /// A process running when Pulsar started, from [`SEED_ITERATOR`].
+    Seed {
+        image: Option<Field<'a>>,
+        container: Option<Container>,
+    },
 }
 
 pub fn decode<'a>(view: &RecordView<'a>) -> Result<ProcessRecord<'a>, DecodeError> {
@@ -107,6 +118,13 @@ pub fn decode<'a>(view: &RecordView<'a>) -> Result<ProcessRecord<'a>, DecodeErro
                 filename: tail.field(&body.filename)?,
                 argv: tail.field(&body.argv)?,
                 namespaces: namespaces(body.missing, body.namespaces),
+                container: container(body.missing, &body.container),
+            }
+        }
+        PULSAR_PROCESS_SEED => {
+            let (body, tail) = view.body_and_tail::<pulsar_process_seed>()?;
+            ProcessRecord::Seed {
+                image: tail.field(&body.image)?,
                 container: container(body.missing, &body.container),
             }
         }

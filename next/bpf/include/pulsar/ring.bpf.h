@@ -422,3 +422,24 @@ static __always_inline void pulsar_output(void *record, __u32 data_offset,
   }
   pulsar_scratch_release();
 }
+
+#define PULSAR_SEQ_OUTPUT(seq, record)                                         \
+  pulsar_seq_output((seq), (record),                                           \
+                    __builtin_offsetof(typeof(*(record)), buffer.data),        \
+                    (record)->buffer.len)
+
+// Like pulsar_output, but into the seq_file of an iterator, which userspace
+// reads once instead of streaming.
+static __always_inline void pulsar_seq_output(struct seq_file *seq,
+                                              void *record, __u32 data_offset,
+                                              __u32 data_len) {
+  if (data_len >= BUFFER_MAX) {
+    LOG_ERROR("invalid buffer.len = %d, skipping record", data_len);
+  } else {
+    struct pulsar_record_header *header = record;
+    __u32 size = data_offset + data_len;
+    header->size = size;
+    bpf_seq_write(seq, record, size);
+  }
+  pulsar_scratch_release();
+}

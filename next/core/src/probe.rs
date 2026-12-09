@@ -75,6 +75,13 @@ impl<P: PayloadSet> Probe<P> for ProcessProbe {
             return Ok(());
         };
         let (payload, lifecycle) = match process::decode(record)? {
+            // Written only by the seeding iterator, never into the ring.
+            ProcessRecord::Seed { .. } => {
+                return Err(DecodeError::UnknownKind {
+                    producer: record.producer(),
+                    kind: record.kind(),
+                });
+            }
             ProcessRecord::Fork { container, .. } => (
                 OssPayload::Fork {
                     ppid: subject.ppid,
@@ -126,7 +133,7 @@ impl<P: PayloadSet> Probe<P> for ProcessProbe {
     }
 }
 
-fn text(field: Field<'_>) -> Text {
+pub(crate) fn text(field: Field<'_>) -> Text {
     let value = field.to_string_lossy();
     let cut = match field.cut {
         record::Cut::Whole => Cut::Whole,
@@ -146,7 +153,7 @@ fn text(field: Field<'_>) -> Text {
     }
 }
 
-fn membership(container: process::Container) -> Membership {
+pub(crate) fn membership(container: process::Container) -> Membership {
     match container {
         process::Container::Host => Membership::Host,
         process::Container::Docker(id) => Membership::Container(Container {

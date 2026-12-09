@@ -2812,6 +2812,7 @@ dependencies = [
  "pulsar-next-core",
  "pulsar-next-test-suite-harness",
  "serde",
+ "tokio",
 ]
 
 [[package]]

@@ -129,6 +129,9 @@ fn line(view: &RecordView, record: &ProcessRecord) -> String {
         ProcessRecord::Exit { exit_code } => format!("exit code={exit_code}"),
         ProcessRecord::ChangeParent { ppid } => format!("change_parent ppid={ppid}"),
         ProcessRecord::CredsChange { uid, gid } => format!("creds_change uid={uid} gid={gid}"),
+        ProcessRecord::Seed { image, container } => {
+            format!("seed {} container={container:?}", field(image))
+        }
     };
     format!(
         "{:>15} lost={:<5} {subject} {body}",
