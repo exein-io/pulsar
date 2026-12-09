@@ -115,7 +115,6 @@ macro_rules! __oss_payload {
                 source: Option<$crate::payload::Text>,
                 destination: Option<$crate::payload::Text>,
             },
-            ElfOpened { filename: Option<$crate::payload::Text>, flags: $crate::payload::FileFlags },
             Fork { ppid: u32, uid: u32, gid: u32 },
             Exec {
                 filename: Option<$crate::payload::Text>,
