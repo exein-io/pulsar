@@ -37,7 +37,7 @@ The crate in folder `core` is the package `pulsar-next-core`, with its root in `
 Not all modules were ported, as I wanted to have minimal working structure showcasing the new architecture.
 
 - The HTTP API and container details.
-- Checks with clang 18: for now they run locally after the implementation, with the test suite on 5.10 and the newest kernel, built with clang 18 and with the default clang. What CI tests, and which compilers are supported, will be decided later.
+- CI for `next/`. What it tests, and which compilers are supported, will be decided later. For now the test suite runs locally with clang 18 as well (see `test-suite/vm.sh`).
 - Scratch slots, and the buffer of path components, are per CPU and assume that programs only nest. Preemption breaks this: two programs on one CPU can share a slot and emit mixed records. To be done: slots in task-local storage (from 5.11), with an owner tag checked before output. A record whose slot was taken over meanwhile is dropped and counted. On 5.10 the slots stay per CPU, with the same check.
 - Seeding the interest map at start still has a gap for processes forked meanwhile. Reading the running processes with a BPF task iterator makes it shorter. /proc is read only on kernels without BTF.
 - Tests of detectors and reporters: the test suite checks only the events of the probes.
