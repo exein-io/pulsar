@@ -14,7 +14,14 @@ bpf-filtering = { workspace = true }
 log = { workspace = true }
 pulsar-next-bpf = { workspace = true }
 pulsar-next-core = { workspace = true }
+pulsar-next-desktop-notifier = { workspace = true }
 pulsar-next-rules-engine = { workspace = true }
+pulsar-next-smtp-notifier = { workspace = true }
 pulsar-next-threat-logger = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 toml = { workspace = true }
+
+[features]
+tls-openssl = ["pulsar-next-smtp-notifier/tls-openssl"]
+tls-rustls = ["pulsar-next-smtp-notifier/tls-rustls"]
+openssl-vendored = ["pulsar-next-smtp-notifier/openssl-vendored"]

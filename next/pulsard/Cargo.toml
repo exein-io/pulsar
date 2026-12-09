@@ -17,3 +17,8 @@ log = { workspace = true }
 pulsar-next-core = { workspace = true }
 pulsar-next-oss = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal"] }
+
+[features]
+tls-openssl = ["pulsar-next-oss/tls-openssl"]
+tls-rustls = ["pulsar-next-oss/tls-rustls"]
+openssl-vendored = ["pulsar-next-oss/openssl-vendored"]

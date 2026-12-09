@@ -2708,6 +2708,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pulsar-next-desktop-notifier"
+version = "0.11.0-alpha.1"
+dependencies = [
+ "pulsar-next-core",
+ "serde",
+ "tokio",
+ "toml",
+]
+
+[[package]]
 name = "pulsar-next-extension-example"
 version = "0.11.0-alpha.1"
 dependencies = [
@@ -2736,7 +2746,9 @@ dependencies = [
  "log",
  "pulsar-next-bpf",
  "pulsar-next-core",
+ "pulsar-next-desktop-notifier",
  "pulsar-next-rules-engine",
+ "pulsar-next-smtp-notifier",
  "pulsar-next-threat-logger",
  "serde",
  "toml",
@@ -2768,6 +2780,24 @@ dependencies = [
  "thiserror 2.0.20",
  "toml",
  "validatron",
+]
+
+[[package]]
+name = "pulsar-next-smtp-notifier"
+version = "0.11.0-alpha.1"
+dependencies = [
+ "anyhow",
+ "jiff",
+ "leon",
+ "lettre",
+ "nix",
+ "openssl",
+ "pulsar-next-core",
+ "rcgen",
+ "rustls",
+ "serde",
+ "tokio",
+ "toml",
 ]
 
 [[package]]

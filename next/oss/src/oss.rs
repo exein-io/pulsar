@@ -15,9 +15,11 @@ use pulsar_next_core::{
     probe::{FileProbe, NetworkProbe, ProcessProbe},
     threat::ThreatKindSet,
 };
+use pulsar_next_desktop_notifier::DesktopNotifier;
 use pulsar_next_rules_engine::RulesDetector;
+use pulsar_next_smtp_notifier::SmtpNotifier;
 use pulsar_next_threat_logger::ThreatLogger;
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 
 /// `pulsar.toml`.
 #[derive(Default, Deserialize)]
@@ -69,6 +71,10 @@ pub struct Modules {
     pub rules_engine: Module<pulsar_next_rules_engine::Config>,
     #[serde(rename = "threat-logger")]
     pub threat_logger: Module<pulsar_next_threat_logger::Config>,
+    #[serde(rename = "desktop-notifier")]
+    pub desktop_notifier: OptInModule,
+    #[serde(rename = "smtp-notifier")]
+    pub smtp_notifier: OptInModule,
 }
 
 /// The configuration of a module that has none.
@@ -85,6 +91,22 @@ pub struct Module<C> {
 
 fn enabled() -> bool {
     true
+}
+
+/// A module that runs only with `enabled = true`. Its settings are read only
+/// then, so a disabled section may leave out the ones it requires.
+#[derive(Default, Deserialize)]
+pub struct OptInModule {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(flatten)]
+    settings: toml::Table,
+}
+
+impl OptInModule {
+    pub fn config<C: DeserializeOwned>(&self) -> Result<C, toml::de::Error> {
+        toml::Value::Table(self.settings.clone()).try_into()
+    }
 }
 
 impl<C: Default> Default for Module<C> {
@@ -153,6 +175,20 @@ impl<P: PayloadSet, T: ThreatKindSet> OssDefaults for PulsarBuilder<P, T> {
                 log::warn!("threat-logger: syslog unreachable");
             }
             self = self.reporter(logger);
+        }
+        if modules.desktop_notifier.enabled {
+            let config = modules
+                .desktop_notifier
+                .config()
+                .context("module.desktop-notifier")?;
+            self = self.reporter(DesktopNotifier::new(config));
+        }
+        if modules.smtp_notifier.enabled {
+            let config = modules
+                .smtp_notifier
+                .config()
+                .context("module.smtp-notifier")?;
+            self = self.reporter(SmtpNotifier::new(config)?);
         }
         Ok(self)
     }

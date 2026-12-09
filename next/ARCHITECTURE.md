@@ -27,7 +27,7 @@ The crate in folder `core` is the package `pulsar-next-core`, with its root in `
 - `bpf-builder`: compiles probes and generates Rust types from ABI headers. Extensions use it too.
 - `bpf`: all kernel code, the C SDK in `include/pulsar/`, the loader and the ring reader.
 - `core`: events, payloads, threats, the process table, the processor and the builder.
-- `rules-engine`, `reporters/threat-logger`: copies of the current crates, adapted.
+- `rules-engine`, `reporters/threat-logger`, `reporters/desktop-notifier`, `reporters/smtp-notifier`: copies of the current crates, adapted.
 - `oss`: the configuration (`pulsar.toml`) and the OSS components it enables. Daemons, including extensions, are built on it.
 - `pulsard`: the `pulsard-next` binary.
 - `extension-example`: a stand-in for pulsar-enterprise, with the `pulsard-example` binary.
@@ -36,10 +36,11 @@ The crate in folder `core` is the package `pulsar-next-core`, with its root in `
 
 Not all modules were ported, as I wanted to have minimal working structure showcasing the new architecture.
 
-- Desktop and SMTP notifiers, the HTTP API, container details and ELF detection (`ElfOpened`).
+- The HTTP API, container details and ELF detection (`ElfOpened`).
 - Checks with clang 18.
 - Seeding the interest map at start has a gap for processes forked meanwhile.
 - Sockets that existed before start have no owner until a process uses them, so their packets are unattributed.
+- Tests of detectors and reporters: the test suite checks only the events of the probes.
 
 ## Open questions
 
