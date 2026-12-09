@@ -10,7 +10,7 @@ use std::{
 };
 
 use aya::{
-    Btf, Ebpf, EbpfError, EbpfLoader,
+    Btf, Ebpf, EbpfError, EbpfLoader, Endianness,
     programs::{CgroupAttachMode, CgroupSkb, CgroupSkbAttachType, KProbe, Lsm, RawTracePoint},
     util::{KernelVersion, online_cpus},
 };
@@ -89,6 +89,10 @@ pub struct LoaderConfig {
     pub log_level: LogLevel,
     /// The root of cgroup v2, where packet programs are attached.
     pub cgroup_root: PathBuf,
+    /// Raw BTF of the running kernel, for kernels without
+    /// `/sys/kernel/btf/vmlinux`. LSM programs need the BTF in the kernel, so
+    /// there the kprobe fallbacks are attached instead.
+    pub btf_path: Option<PathBuf>,
 }
 
 impl Default for LoaderConfig {
@@ -99,6 +103,7 @@ impl Default for LoaderConfig {
             shed: ShedThresholds::default(),
             log_level: LogLevel::Error,
             cgroup_root: PathBuf::from(DEFAULT_CGROUP_ROOT),
+            btf_path: None,
         }
     }
 }
@@ -236,9 +241,13 @@ impl Loader {
         let kernel_version = KernelVersion::current()
             .map_err(|err| LoadError::KernelVersion(err.to_string()))?
             .code();
+        let btf = match &config.btf_path {
+            Some(path) => Btf::parse_file(path, Endianness::default())?,
+            None => Btf::from_sys_fs()?,
+        };
         Ok(Self {
             features: autodetect_features(),
-            btf: Btf::from_sys_fs()?,
+            btf,
             kernel_version,
             shed_above: config.shed.bytes(config.ring_size),
             // 0 is never assigned, so an object loaded some other way stands out.

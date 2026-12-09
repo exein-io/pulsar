@@ -4,6 +4,7 @@
 //! Loading the probes needs root, so run it as root or in a VM (`vm.sh`).
 
 mod file;
+mod loader;
 mod network;
 mod process;
 mod shed;
@@ -15,6 +16,7 @@ fn main() -> ExitCode {
         [
             process::tests(),
             file::tests(),
+            loader::tests(),
             network::tests(),
             shed::tests(),
         ]

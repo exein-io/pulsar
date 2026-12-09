@@ -42,6 +42,9 @@ pub struct DaemonConfig {
     pub shed_bulk_above: u8,
     /// "disabled", "error" or "debug"; probe logs go to trace_pipe.
     pub bpf_log_level: String,
+    /// Raw BTF of the running kernel, for kernels without
+    /// `/sys/kernel/btf/vmlinux`.
+    pub btf_path: Option<PathBuf>,
 }
 
 impl Default for DaemonConfig {
@@ -53,6 +56,7 @@ impl Default for DaemonConfig {
             shed_control_above: shed.control,
             shed_bulk_above: shed.bulk,
             bpf_log_level: "error".to_string(),
+            btf_path: None,
         }
     }
 }
@@ -147,6 +151,7 @@ impl Config {
                     bulk: self.daemon.shed_bulk_above,
                 },
                 log_level,
+                btf_path: self.daemon.btf_path.clone(),
                 ..LoaderConfig::default()
             },
             filtering: self.module.process_monitor.config.clone(),

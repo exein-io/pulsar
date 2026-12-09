@@ -49,7 +49,7 @@ Not all modules were ported, as I wanted to have minimal working structure showc
 - Seeding the interest map at start has a gap for processes forked meanwhile, and it ignores `ignore_self`, so the daemon records its own activity. To be done: seeding through a BPF task iterator, and the same rules for seeding as for the probes (the test harness then sets `ignore_self = false`, and needs a test of `ignore_self`).
 - Sockets that existed before start have no owner until a process uses them, so their packets are unattributed. To be done: seed their owners at start with the same BPF task iterator that seeds the interest map.
 - Tests of detectors and reporters: the test suite checks only the events of the probes.
-- `btf_path`: kernel BTF read from a file, for kernels without `/sys/kernel/btf/vmlinux`. To be ported in the `[daemon]` section, with tests on a kernel built without BTF.
+- Tests of `btf_path` on a kernel built without BTF. The test suite only reads the running kernel's BTF from a file.
 
 ## Open questions
 
