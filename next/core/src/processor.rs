@@ -32,6 +32,9 @@ pub enum Input {
     /// Records the probes shed since the last count, about here in the
     /// stream: they are counted every second or so.
     Shed(Shed),
+    /// Runs of probe programs the kernel skipped since the last count, so
+    /// their records were never written. Counted like shed records.
+    Missed(u64),
 }
 
 impl From<Record> for Input {
@@ -151,6 +154,8 @@ pub struct Stats {
     pub lost: u64,
     /// Records the probes shed, per class.
     pub shed: Shed,
+    /// Runs of probe programs the kernel skipped (`recursion_misses`).
+    pub missed: u64,
     pub threats: u64,
 }
 
@@ -207,6 +212,10 @@ impl<P: PayloadSet, T: ThreatKindSet> Processor<P, T> {
             Input::Shed(shed) => {
                 self.stats.shed += shed;
                 self.table.note_loss(shed.total());
+            }
+            Input::Missed(missed) => {
+                self.stats.missed += missed;
+                self.table.note_loss(missed);
             }
         }
     }

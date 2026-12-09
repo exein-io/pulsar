@@ -51,6 +51,7 @@ async fn btf_from_missing_file() -> TestResult {
         verdict,
         lost: 0,
         shed: 0,
+        missed: 0,
         invalid: 0,
     })
 }

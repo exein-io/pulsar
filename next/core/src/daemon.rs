@@ -16,6 +16,7 @@ use bpf_filtering::{
 };
 use pulsar_next_bpf::{
     loader::{LoadedProbe, Loader, LoaderConfig},
+    misses::Misses,
     ring::{LossCounters, Ring, Shed},
 };
 use tokio::{
@@ -32,8 +33,9 @@ use crate::{
     threat::{Threat, ThreatKindSet},
 };
 
-/// How often the records shed by the probes are counted into the stream.
-const SHED_COUNT_PERIOD: Duration = Duration::from_secs(1);
+/// How often the records shed by the probes, and the runs the kernel
+/// skipped, are counted into the stream.
+const LOSS_COUNT_PERIOD: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Debug)]
 pub struct CoreConfig {
@@ -126,8 +128,6 @@ impl<P: PayloadSet, T: ThreatKindSet> PulsarBuilder<P, T> {
         let ring = Ring::open(loader.pin_dir())?;
         let counters = LossCounters::open(loader.pin_dir())?;
         let ingest = tokio::spawn(ring.run(inputs.clone()));
-        let (stop_shed, stop) = oneshot::channel();
-        let shed = tokio::spawn(count_shed(counters, inputs.clone(), stop));
         let processor = tokio::spawn(processor.run(inputs_rx, threats.clone()));
 
         let lifecycle_object = loaded
@@ -147,10 +147,14 @@ impl<P: PayloadSet, T: ThreatKindSet> PulsarBuilder<P, T> {
         }
         log::info!("{} running processes read from /proc", processes.len());
         inputs.send(Input::Seed(processes)).await?;
-        drop(inputs);
         for (object, _) in loaded.iter_mut().filter(|(_, lifecycle)| !*lifecycle) {
             loader.attach(object)?;
         }
+        // Both are counted in the kernel since the objects were loaded, so
+        // starting now loses no count.
+        let misses = Misses::new(loaded.iter().map(|(object, _)| object))?;
+        let (stop_losses, stop) = oneshot::channel();
+        let losses = tokio::spawn(count_losses(counters, misses, inputs, stop));
 
         let reporters = reporters
             .into_iter()
@@ -161,8 +165,8 @@ impl<P: PayloadSet, T: ThreatKindSet> PulsarBuilder<P, T> {
             _rules: rules,
             objects: loaded.into_iter().map(|(object, _)| object).collect(),
             ingest,
-            shed,
-            stop_shed,
+            losses,
+            stop_losses,
             processor,
             reporters,
             tap,
@@ -170,15 +174,18 @@ impl<P: PayloadSet, T: ThreatKindSet> PulsarBuilder<P, T> {
     }
 }
 
-/// Sends the records shed since the last count into the stream, every
-/// [`SHED_COUNT_PERIOD`] and once more when `stop` completes.
-async fn count_shed(
+/// Sends the records shed and the program runs skipped since the last count
+/// into the stream, every [`LOSS_COUNT_PERIOD`] and once more when `stop`
+/// completes.
+async fn count_losses(
     counters: LossCounters,
+    misses: Misses,
     inputs: mpsc::Sender<Input>,
     mut stop: oneshot::Receiver<()>,
 ) {
     let mut counted = Shed::default();
-    let mut period = tokio::time::interval(SHED_COUNT_PERIOD);
+    let mut missed = Vec::new();
+    let mut period = tokio::time::interval(LOSS_COUNT_PERIOD);
     loop {
         let stopping = tokio::select! {
             _ = period.tick() => false,
@@ -203,10 +210,42 @@ async fn count_shed(
                 return;
             }
         }
+        match misses.read() {
+            Ok(now) => {
+                let new = skipped(&missed, &now);
+                missed = now;
+                if !new.is_empty() {
+                    let total = new.iter().map(|(_, count)| count).sum();
+                    let programs: Vec<_> = new
+                        .iter()
+                        .map(|(index, count)| format!("{} {count}", misses.name(*index)))
+                        .collect();
+                    log::warn!(
+                        "{total} runs of probe programs skipped, while a preempted run \
+                         held them: {}",
+                        programs.join(", ")
+                    );
+                    if inputs.send(Input::Missed(total)).await.is_err() {
+                        return;
+                    }
+                }
+            }
+            Err(err) => log::warn!("reading the runs skipped by the kernel: {err}"),
+        }
         if stopping {
             return;
         }
     }
+}
+
+/// The index and the count of every program that skipped runs between the
+/// readings `before` and `now`. An empty `before` is a reading of zeros.
+fn skipped(before: &[u64], now: &[u64]) -> Vec<(usize, u64)> {
+    now.iter()
+        .enumerate()
+        .map(|(index, now)| (index, now - before.get(index).copied().unwrap_or(0)))
+        .filter(|(_, count)| *count > 0)
+        .collect()
 }
 
 /// The returned map must outlive the programs: it is taken out of the object,
@@ -257,8 +296,8 @@ pub struct Pulsar<P, T> {
     _rules: Option<RuleMap>,
     objects: Vec<LoadedProbe>,
     ingest: JoinHandle<std::io::Result<()>>,
-    shed: JoinHandle<()>,
-    stop_shed: oneshot::Sender<()>,
+    losses: JoinHandle<()>,
+    stop_losses: oneshot::Sender<()>,
     processor: JoinHandle<Stats>,
     reporters: Vec<JoinHandle<()>>,
     tap: broadcast::Sender<Tapped<P, T>>,
@@ -291,15 +330,15 @@ impl<P: PayloadSet, T: ThreatKindSet> Pulsar<P, T> {
             loader,
             objects,
             mut ingest,
-            shed,
-            stop_shed,
+            losses,
+            stop_losses,
             mut processor,
             reporters,
             ..
         } = self;
         // Neither task ends by itself unless something failed: the reader
         // ends when reading fails or the processor is gone, and the processor,
-        // whose inputs are held by the reader and the shed counter, only when
+        // whose inputs are held by the reader and the loss counter, only when
         // it panics.
         let mut read = None;
         let mut processed = None;
@@ -310,9 +349,9 @@ impl<P: PayloadSet, T: ThreatKindSet> Pulsar<P, T> {
         }
         drop(objects);
         // No probe sheds any more: the last count is final.
-        stop_shed.send(()).ok();
-        if let Err(err) = shed.await {
-            log::warn!("counting shed records: {err}");
+        stop_losses.send(()).ok();
+        if let Err(err) = losses.await {
+            log::warn!("counting losses: {err}");
         }
         // Reading stops; the processor drains its queue and returns.
         let read = match read {
@@ -349,5 +388,17 @@ impl<P: PayloadSet, T: ThreatKindSet> IntoFuture for Pulsar<P, T> {
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.with_graceful_shutdown(future::pending()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::skipped;
+
+    #[test]
+    fn skipped_counts_only_programs_that_missed_runs() {
+        assert_eq!(skipped(&[], &[0, 2, 0]), [(1, 2)]);
+        assert_eq!(skipped(&[1, 2, 0], &[1, 5, 4]), [(1, 3), (2, 4)]);
+        assert!(skipped(&[1, 2], &[1, 2]).is_empty());
     }
 }

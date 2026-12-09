@@ -405,6 +405,10 @@ impl LoadedProbe {
         self.producer
     }
 
+    pub fn ebpf(&self) -> &Ebpf {
+        &self.ebpf
+    }
+
     /// For the maps a probe is configured through.
     pub fn ebpf_mut(&mut self) -> &mut Ebpf {
         &mut self.ebpf

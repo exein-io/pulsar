@@ -64,6 +64,7 @@ impl<P> Recording<P> {
             verdict,
             lost: self.stats.lost,
             shed: self.stats.shed.total(),
+            missed: self.stats.missed,
             invalid: self.stats.invalid,
         }
     }
@@ -139,10 +140,11 @@ impl<P: PayloadSet> TestDaemon<P> {
         };
         self.shutdown.send(()).ok();
         let stats = self.running.await??;
-        // The exit may be one of the records lost or invalid: the test then
-        // fails as incomplete, not as broken.
+        // The exit may be one of the records lost, never written or invalid:
+        // the test then fails as incomplete, not as broken.
         if let Some(missing) = missing
             && stats.lost == 0
+            && stats.missed == 0
             && stats.invalid == 0
         {
             bail!(missing);

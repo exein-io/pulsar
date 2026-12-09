@@ -2670,6 +2670,7 @@ dependencies = [
  "aya-obj",
  "bpf-feature-autodetect",
  "bpf-features",
+ "libc",
  "nix",
  "pulsar-next-bpf-builder",
  "thiserror 2.0.20",

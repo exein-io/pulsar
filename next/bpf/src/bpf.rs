@@ -11,6 +11,7 @@
 
 pub mod file;
 pub mod loader;
+pub mod misses;
 pub mod network;
 pub mod process;
 pub mod record;

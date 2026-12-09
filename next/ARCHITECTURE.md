@@ -38,7 +38,6 @@ Not all modules were ported, as I wanted to have minimal working structure showc
 
 - The HTTP API and container details.
 - Checks with clang 18: for now they run locally after the implementation, with the test suite on 5.10 and the newest kernel, built with clang 18 and with the default clang. What CI tests, and which compilers are supported, will be decided later.
-- Records lost because a preempted program was skipped are counted only by the kernel, in `recursion_misses`. To be done: read it for every program each second and report it like shed records.
 - Scratch slots, and the buffer of path components, are per CPU and assume that programs only nest. Preemption breaks this: two programs on one CPU can share a slot and emit mixed records. To be done: slots in task-local storage (from 5.11), with an owner tag checked before output. A record whose slot was taken over meanwhile is dropped and counted. On 5.10 the slots stay per CPU, with the same check.
 - Seeding the interest map at start has a gap for processes forked meanwhile, and it ignores `ignore_self`, so the daemon records its own activity. To be done: seeding through a BPF task iterator, and the same rules for seeding as for the probes (the test harness then sets `ignore_self = false`, and needs a test of `ignore_self`).
 - Sockets that existed before start have no owner until a process uses them, so their packets are unattributed. To be done: seed their owners at start with the same BPF task iterator that seeds the interest map.

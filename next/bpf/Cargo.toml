@@ -17,6 +17,7 @@ aya = { workspace = true }
 aya-obj = { workspace = true }
 bpf-feature-autodetect = { workspace = true }
 bpf-features = { workspace = true }
+libc = { workspace = true }
 nix = { workspace = true, features = ["resource"] }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["net", "sync"] }

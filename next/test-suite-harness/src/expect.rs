@@ -62,8 +62,9 @@ pub fn expect<P: PayloadSet>(recording: &Recording<P>, patterns: &[&dyn Pattern<
     recording.outcome(verdict(&recording.events, patterns))
 }
 
-/// For a test that makes records get lost: it passes when some were. Losses
-/// don't make it incomplete, since they are what it checks.
+/// For a test that makes records get lost: it passes when some were. Losses,
+/// including runs the kernel skipped meanwhile, don't make it incomplete,
+/// since they are what it checks.
 pub fn expect_lost<P>(recording: &Recording<P>) -> Outcome {
     let verdict = if recording.stats.lost > 0 {
         Verdict::Passed
@@ -74,6 +75,7 @@ pub fn expect_lost<P>(recording: &Recording<P>) -> Outcome {
         verdict,
         lost: 0,
         shed: recording.stats.shed.total(),
+        missed: 0,
         invalid: recording.stats.invalid,
     }
 }
@@ -113,6 +115,7 @@ pub fn expect_shed<P: PayloadSet>(
         verdict,
         lost: recording.stats.lost,
         shed: 0,
+        missed: recording.stats.missed,
         invalid: recording.stats.invalid,
     }
 }
