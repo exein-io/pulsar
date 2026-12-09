@@ -187,5 +187,5 @@ static void get_path_str(struct path *path, struct pulsar_buffer *buffer,
   if (c.failed)
     index->status = PULSAR_FIELD_MISSING;
   else if (!c.reached_root || c.dropped)
-    buffer_index_mark(index, PULSAR_FIELD_TRUNCATED);
+    buffer_index_mark(buffer, index, PULSAR_FIELD_TRUNCATED, 0);
 }

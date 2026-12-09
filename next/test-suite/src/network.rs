@@ -64,6 +64,9 @@ pub fn tests() -> Vec<Test> {
         Test::new("close_ipv6", || Box::pin(close("[::1]:18120"))),
         Test::new("dns_ipv4", || Box::pin(dns("127.0.0.1:18130"))),
         Test::new("dns_ipv6", || Box::pin(dns("[::1]:18140"))),
+        Test::new("dns_query_in_cut_packet", || {
+            Box::pin(dns_query_in_cut_packet("127.0.0.1:18150"))
+        }),
         Test::new("malformed_icmp_header", || {
             Box::pin(malformed(ipv4(libc::IPPROTO_ICMP, &[0; 4]), 18210))
         }),
@@ -355,6 +358,39 @@ async fn dns(address: &str) -> TestResult {
             &DnsResponse::of(pid)
                 .questions(contains(question))
                 .answers(contains(answer)),
+        ],
+    ))
+}
+
+/// `HALF_BUFFER_MASK` of `buffer.bpf.h`: packet data this long or longer is
+/// cut to one byte less.
+const HALF_BUFFER_MASK: usize = 16384 / 2 - 1;
+
+/// A packet's data keeps its beginning when it is cut: a DNS query padded
+/// past what a record holds is still a query.
+async fn dns_query_in_cut_packet(address: &str) -> TestResult {
+    const PACKET_LEN: usize = 2 * HALF_BUFFER_MASK;
+    let address: SocketAddr = address.parse()?;
+    let Watched { recording, pid, .. } = watch_network(address, |address: SocketAddr| {
+        let server = UdpSocket::bind(address).expect("binding");
+        let client = UdpSocket::bind(any_port(address.ip())).expect("binding");
+        let mut packet = dns_message::query(DNS_NAME, address.ip());
+        packet.resize(PACKET_LEN, 0);
+        client.send_to(&packet, address).expect("sending the query");
+        let mut buffer = vec![0; PACKET_LEN];
+        server.recv_from(&mut buffer).expect("receiving the query");
+    })
+    .await?;
+    let question = DnsQuestion {
+        name: DNS_NAME.to_owned(),
+        qtype: dns_message::qtype_name(address.ip()).to_owned(),
+        qclass: "IN".to_owned(),
+    };
+    Ok(expect(
+        &recording,
+        &[
+            &pattern::Send::of(pid).len(PACKET_LEN),
+            &DnsQuery::of(pid).questions(contains(question)),
         ],
     ))
 }

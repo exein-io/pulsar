@@ -55,12 +55,20 @@ static void buffer_index_init(struct pulsar_buffer *buffer,
   index->reserved = 0;
 }
 
-// Records the outcome of one append to the field at @index, before its length
-// is updated. A failed read leaves the field missing for good, even if later
-// appends succeed, and a truncated field stays truncated.
-static __always_inline void buffer_index_mark(struct pulsar_buffer_index *index,
-                                              u16 outcome) {
-  if (index->status == PULSAR_FIELD_MISSING && index->len > 0)
+// Records one append of @len bytes to the field at @index, and its outcome:
+// the source fit, was cut, or couldn't be read (with @len 0). The length is
+// added first, so a field cut before any byte fit is missing, and one that
+// holds a cut prefix is truncated. A failed read leaves a field that holds
+// bytes missing for good, even if later appends succeed, and a truncated
+// field stays truncated.
+static __always_inline void buffer_index_mark(struct pulsar_buffer *buffer,
+                                              struct pulsar_buffer_index *index,
+                                              u16 outcome, u32 len) {
+  bool failed_with_bytes =
+      index->status == PULSAR_FIELD_MISSING && index->len > 0;
+  index->len += len;
+  buffer->len += len;
+  if (failed_with_bytes)
     return;
   if (index->status == PULSAR_FIELD_TRUNCATED &&
       outcome == PULSAR_FIELD_PRESENT)
@@ -82,7 +90,7 @@ static __always_inline void buffer_append_str(struct pulsar_buffer *buffer,
   int pos = (index->start + index->len);
   if (pos >= HALF_BUFFER_MASK) {
     LOG_ERROR("trying to write over half: %d+%d", index->start, index->len);
-    buffer_index_mark(index, PULSAR_FIELD_TRUNCATED);
+    buffer_index_mark(buffer, index, PULSAR_FIELD_TRUNCATED, 0);
     return;
   }
 
@@ -96,25 +104,24 @@ static __always_inline void buffer_append_str(struct pulsar_buffer *buffer,
   }
   if (partial_len <= 0) {
     LOG_ERROR("offset out of bounds: %u+%u", offset, len);
-    buffer_index_mark(index, PULSAR_FIELD_MISSING);
+    buffer_index_mark(buffer, index, PULSAR_FIELD_MISSING, 0);
     return;
   }
 
   int r = bpf_core_read_str(&buffer->data[pos], partial_len, source + offset);
   if (r <= 0) {
     LOG_ERROR("reading failure: %d", r);
-    buffer_index_mark(index, PULSAR_FIELD_MISSING);
+    buffer_index_mark(buffer, index, PULSAR_FIELD_MISSING, 0);
     return;
   }
   // LOG_DEBUG("New buffer: %s (+%d)", buffer->data, r);
 
-  // A string that filled the capped read may have been cut.
-  buffer_index_mark(index, capped && r == partial_len ? PULSAR_FIELD_TRUNCATED
-                                                      : PULSAR_FIELD_PRESENT);
-
-  // Update counters, ignoring the final 0.
-  index->len += r - 1;
-  buffer->len += r - 1;
+  // A string that filled the capped read may have been cut. The final 0
+  // isn't counted.
+  buffer_index_mark(buffer, index,
+                    capped && r == partial_len ? PULSAR_FIELD_TRUNCATED
+                                               : PULSAR_FIELD_PRESENT,
+                    r - 1);
 }
 
 // Copy up to len bytes from source to the buffer pointed by index.
@@ -130,7 +137,7 @@ buffer_append_user_memory(struct pulsar_buffer *buffer,
   u32 pos = index->start + index->len;
   if (pos >= HALF_BUFFER_MASK) {
     LOG_ERROR("trying to write over half: %d+%d", index->start, index->len);
-    buffer_index_mark(index, PULSAR_FIELD_TRUNCATED);
+    buffer_index_mark(buffer, index, PULSAR_FIELD_TRUNCATED, 0);
     return -1;
   }
   u16 outcome = PULSAR_FIELD_PRESENT;
@@ -149,13 +156,11 @@ buffer_append_user_memory(struct pulsar_buffer *buffer,
   int r = bpf_core_read_user(&buffer->data[pos], len, source);
   if (r < 0) {
     LOG_ERROR("reading failure: %d", r);
-    buffer_index_mark(index, PULSAR_FIELD_MISSING);
+    buffer_index_mark(buffer, index, PULSAR_FIELD_MISSING, 0);
     return -1;
   }
 
-  buffer_index_mark(index, outcome);
-  index->len += len;
-  buffer->len += len;
+  buffer_index_mark(buffer, index, outcome, len);
 
   return 0;
 }
@@ -169,7 +174,7 @@ buffer_append_skb_bytes(struct pulsar_buffer *buffer,
     LOG_ERROR("Attempting to write beyond buffer capacity. Calculated "
               "position: %zu, capacity: %d.",
               pos, HALF_BUFFER_MASK);
-    buffer_index_mark(index, PULSAR_FIELD_TRUNCATED);
+    buffer_index_mark(buffer, index, PULSAR_FIELD_TRUNCATED, 0);
     return -1;
   }
 
@@ -195,7 +200,7 @@ buffer_append_skb_bytes(struct pulsar_buffer *buffer,
   //   which don't contain any payload after L4 headers.
   //   Therefore, we don't return any error here.
   if (len <= 0) {
-    buffer_index_mark(index, PULSAR_FIELD_PRESENT);
+    buffer_index_mark(buffer, index, PULSAR_FIELD_PRESENT, 0);
     return 0;
   }
 
@@ -203,13 +208,11 @@ buffer_append_skb_bytes(struct pulsar_buffer *buffer,
 
   if (r < 0) {
     LOG_ERROR("Could not read the network packet payload: %d", r);
-    buffer_index_mark(index, PULSAR_FIELD_MISSING);
+    buffer_index_mark(buffer, index, PULSAR_FIELD_MISSING, 0);
     return -1;
   }
 
-  buffer_index_mark(index, outcome);
-  index->len += len;
-  buffer->len += len;
+  buffer_index_mark(buffer, index, outcome, len);
 
   return 0;
 }

@@ -38,7 +38,6 @@ Not all modules were ported, as I wanted to have minimal working structure showc
 
 - The HTTP API and container details.
 - Checks with clang 18: for now they run locally after the implementation, with the test suite on 5.10 and the newest kernel, built with clang 18 and with the default clang. What CI tests, and which compilers are supported, will be decided later.
-- Fields longer than 8 KiB (argv, packet payloads) arrive as missing instead of cut, because their status is marked before their length is added. To be fixed by passing the length to `buffer_index_mark`, so the order can't be wrong. Every kind of field that can be cut needs a test: argv has one, packet payloads and strings don't.
 - Kernels without `bpf_loop` (before 5.17) run unrolled loops, so paths follow only 20 components. A cut path keeps its end, but looks like an absolute path. To be done: no unrolled loops at all (the verifier accepts bounded loops since 5.3), and a cut path marked as cut at its start. This makes the verifier work more on kernels without `bpf_loop`. Measured on 5.10 with this change, where paths follow up to 100 components:
   - `open_deep_path` passes, and the largest program shrinks from 11,567 to 1,488 instructions.
   - Processed instructions (the limit is 1M): `path_rename` and `path_link` 61K → 531–544K, exec and the other file hooks about 30K → 270K, `sched_switch` 29K → 132K.
