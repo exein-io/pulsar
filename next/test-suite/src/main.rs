@@ -8,6 +8,7 @@ mod loader;
 mod network;
 mod process;
 mod shed;
+mod slots;
 
 use std::process::ExitCode;
 
@@ -19,6 +20,7 @@ fn main() -> ExitCode {
             loader::tests(),
             network::tests(),
             shed::tests(),
+            slots::tests(),
         ]
         .into_iter()
         .flatten()

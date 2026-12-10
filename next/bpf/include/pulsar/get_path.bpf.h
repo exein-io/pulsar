@@ -5,6 +5,7 @@
 #include "buffer.bpf.h"
 #include "common.bpf.h"
 #include "loop.bpf.h"
+#include "ring.bpf.h"
 
 // Note on kernel data structures:
 //
@@ -48,20 +49,17 @@
 // Array of path components which is kept inside `struct ctx_get_path`.
 // bpf_loop requires `ctx_get_path` to be a stack variable, but that prevents
 // us to store MAX_PATH_COMPONENTS items inside, as that's more than the allowed
-// stack space for eBPF programs. For this reason we allocate them on a
-// temporary PERCPU_ARRAY map.
+// stack space for eBPF programs. For this reason they are kept in the working
+// memory of the scratch slot the record is built in.
 struct components {
   u32 total_components;
   const unsigned char *component_name[MAX_PATH_COMPONENTS];
   u32 component_len[MAX_PATH_COMPONENTS];
 };
 
-struct {
-  __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
-  __type(key, u32);
-  __type(value, struct components);
-  __uint(max_entries, 1);
-} components_map SEC(".maps");
+_Static_assert(sizeof(struct components) <=
+                   sizeof(((struct pulsar_scratch_slot *)0)->work),
+               "the path components don't fit in a scratch slot");
 
 struct ctx_get_path {
   // Output of get_path_str
@@ -161,21 +159,16 @@ static __always_inline long loop_append_path_component(u32 i,
   return LOOP_CONTINUE;
 }
 
-// Copy to buffer/index the path of the file pointed by dentry/path. A path
+// Copy to buffer/index the path of the file pointed by dentry/path, with @work
+// the working memory of the record's scratch slot (PULSAR_SCRATCH_WORK). A path
 // whose walk failed is marked missing. One whose walk stopped before the root
 // keeps its end and is marked truncated at its start, and one longer than the
 // buffer keeps its beginning and is marked truncated.
 static void get_path_str(struct path *path, struct pulsar_buffer *buffer,
-                         struct pulsar_buffer_index *index) {
-
-  u32 key = 0;
+                         struct pulsar_buffer_index *index, void *work) {
   struct ctx_get_path c;
   buffer_index_init(buffer, index);
-  struct components *components = bpf_map_lookup_elem(&components_map, &key);
-  if (!components) {
-    LOG_ERROR("can't get context memory");
-    return;
-  }
+  struct components *components = work;
   c.components = components;
   components->total_components = 0;
   c.index = index;

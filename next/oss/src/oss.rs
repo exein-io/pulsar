@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use bpf_filtering::config::Config as FilteringConfig;
 use pulsar_next_bpf::loader::{
-    DEFAULT_PIN_DIR, LoaderConfig, LogLevel, ShedThresholds, default_ring_size,
+    DEFAULT_PIN_DIR, DEFAULT_SLOTS_PER_CPU, LoaderConfig, LogLevel, ShedThresholds,
+    default_ring_size,
 };
 use pulsar_next_core::{
     CoreConfig,
@@ -45,6 +46,15 @@ pub struct DaemonConfig {
     /// Raw BTF of the running kernel, for kernels without
     /// `/sys/kernel/btf/vmlinux`.
     pub btf_path: Option<PathBuf>,
+    /// Scratch slots per CPU, in which variable-size records are built; a
+    /// record that finds none free is lost. Each takes about 18 KiB per CPU
+    /// and per pool. Default: 4.
+    pub slots_per_cpu: u32,
+    /// One pool of slots for every probe instead of one each: a third of the
+    /// memory, but a flood of one kind of record, such as file opens, can
+    /// take the slots of the others, the process lifecycle included. Use 8
+    /// slots per CPU then. Default: false.
+    pub shared_slots: bool,
 }
 
 impl Default for DaemonConfig {
@@ -57,6 +67,8 @@ impl Default for DaemonConfig {
             shed_bulk_above: shed.bulk,
             bpf_log_level: "error".to_string(),
             btf_path: None,
+            slots_per_cpu: DEFAULT_SLOTS_PER_CPU,
+            shared_slots: false,
         }
     }
 }
@@ -152,6 +164,8 @@ impl Config {
                 },
                 log_level,
                 btf_path: self.daemon.btf_path.clone(),
+                slots_per_cpu: self.daemon.slots_per_cpu,
+                shared_slots: self.daemon.shared_slots,
                 ..LoaderConfig::default()
             },
             filtering: self.module.process_monitor.config.clone(),

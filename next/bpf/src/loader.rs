@@ -12,10 +12,11 @@ use std::{
 
 use aya::{
     Btf, Ebpf, EbpfError, EbpfLoader, Endianness,
+    maps::{ArrayOfMaps, MapData, MapError, Stack},
     programs::{
         CgroupAttachMode, CgroupSkb, CgroupSkbAttachType, Iter, KProbe, Lsm, RawTracePoint,
     },
-    util::{KernelVersion, online_cpus},
+    util::{KernelVersion, nr_cpus, online_cpus},
 };
 use bpf_feature_autodetect::autodetect_features;
 use bpf_features::BpfFeatures;
@@ -100,7 +101,25 @@ pub struct LoaderConfig {
     /// `/sys/kernel/btf/vmlinux`. LSM programs need the BTF in the kernel, so
     /// there the kprobe fallbacks are attached instead.
     pub btf_path: Option<PathBuf>,
+    /// Scratch slots per CPU, in which variable-size records are built (see
+    /// `pulsar/ring.bpf.h`): a record that finds every slot of its CPU taken
+    /// is lost. A slot takes about 18 KiB, per CPU and per pool.
+    pub slots_per_cpu: u32,
+    /// One pool of slots for every probe, instead of one per probe: less
+    /// memory, but a flood of one kind of record, such as file opens, can
+    /// then take the slots of the others, the process lifecycle included.
+    /// More slots per CPU make up for it.
+    pub shared_slots: bool,
 }
+
+/// The default of [`LoaderConfig::slots_per_cpu`].
+pub const DEFAULT_SLOTS_PER_CPU: u32 = 4;
+
+/// The scratch slots of every CPU.
+const SLOTS_MAP: &str = "pulsar_slots";
+
+/// The stack of free scratch slots of every CPU.
+const FREE_SLOTS_MAP: &str = "pulsar_free_slots";
 
 impl Default for LoaderConfig {
     fn default() -> Self {
@@ -111,6 +130,8 @@ impl Default for LoaderConfig {
             log_level: LogLevel::Error,
             cgroup_root: PathBuf::from(DEFAULT_CGROUP_ROOT),
             btf_path: None,
+            slots_per_cpu: DEFAULT_SLOTS_PER_CPU,
+            shared_slots: false,
         }
     }
 }
@@ -164,6 +185,16 @@ pub fn default_ring_size() -> u32 {
 pub enum LoadError {
     #[error("raising the memlock limit")]
     Memlock(#[source] nix::Error),
+    #[error("at least one scratch slot per CPU is needed")]
+    NoSlots,
+    #[error("reading the number of possible CPUs from {0}")]
+    PossibleCpus(&'static str, #[source] io::Error),
+    #[error("{probe}: filling the stacks of free scratch slots")]
+    FreeSlots {
+        probe: &'static str,
+        #[source]
+        source: MapError,
+    },
     #[error("{probe}: running the iterator {program}")]
     Iterate {
         probe: &'static str,
@@ -230,6 +261,10 @@ pub struct Loader {
     /// `PULSAR_SHED_ABOVE` of every object.
     shed_above: [u32; PULSAR_CLASS_MAX as usize],
     next_producer: u32,
+    /// The CPUs the kernel may ever use: the slots have one stack per CPU.
+    possible_cpus: u32,
+    /// The shared pool of slots was created, by the first object loaded.
+    shared_slots_filled: bool,
 }
 
 impl Loader {
@@ -246,6 +281,11 @@ impl Loader {
         if let Some(percent) = [control, bulk].into_iter().find(|percent| *percent > 100) {
             return Err(LoadError::ShedThreshold(percent));
         }
+        if config.slots_per_cpu == 0 {
+            return Err(LoadError::NoSlots);
+        }
+        let possible_cpus =
+            nr_cpus().map_err(|(path, source)| LoadError::PossibleCpus(path, source))? as u32;
         // Map memory is charged to RLIMIT_MEMLOCK before kernel 5.11.
         setrlimit(Resource::RLIMIT_MEMLOCK, u64::MAX, u64::MAX).map_err(LoadError::Memlock)?;
         reset_pin_dir(&config.pin_dir).map_err(|source| LoadError::PinDir {
@@ -266,6 +306,8 @@ impl Loader {
             shed_above: config.shed.bytes(config.ring_size),
             // 0 is never assigned, so an object loaded some other way stands out.
             next_producer: 1,
+            possible_cpus,
+            shared_slots_filled: false,
             config,
         })
     }
@@ -294,10 +336,20 @@ impl Loader {
         // The value doesn't matter: only an object built against this ABI
         // version has a global with this name (see ring.bpf.h).
         let stamp = format!("PULSAR_ABI_V{PULSAR_ABI_VERSION}");
-        let ebpf = EbpfLoader::new()
+        let mut loader = EbpfLoader::new();
+        let pins = [SLOTS_MAP, FREE_SLOTS_MAP].map(|map| (map, self.config.pin_dir.join(map)));
+        if self.config.shared_slots {
+            // The first object creates and pins the pool, the others reuse it.
+            for (map, path) in &pins {
+                loader.map_pin_path(map, path.as_path());
+            }
+        }
+        let mut ebpf = loader
             .btf(Some(&self.btf))
             .default_map_pin_directory(&self.config.pin_dir)
             .map_max_entries(RING_MAP, self.config.ring_size)
+            .map_max_entries(SLOTS_MAP, self.config.slots_per_cpu)
+            .map_max_entries(FREE_SLOTS_MAP, self.possible_cpus)
             .override_global(&stamp, &0u32, true)
             .override_global("PULSAR_PRODUCER_ID", &producer, true)
             .override_global("PULSAR_SHED_ABOVE", &self.shed_above, true)
@@ -315,6 +367,11 @@ impl Loader {
                     source: Box::new(source),
                 },
             })?;
+        if !(self.config.shared_slots && self.shared_slots_filled) {
+            fill_free_slots(&mut ebpf, self.possible_cpus, self.config.slots_per_cpu)
+                .map_err(|source| LoadError::FreeSlots { probe, source })?;
+            self.shared_slots_filled = self.config.shared_slots;
+        }
         self.next_producer += 1;
         Ok(LoadedProbe {
             name: probe,
@@ -425,6 +482,25 @@ impl Loader {
         reset_pin_dir(&self.config.pin_dir)?;
         fs::remove_dir(&self.config.pin_dir)
     }
+}
+
+/// Creates the stack of free slots of every CPU, with exactly `slots`
+/// entries: the kernel doesn't compare the capacity of an inner stack with
+/// the template in C.
+fn fill_free_slots(ebpf: &mut Ebpf, cpus: u32, slots: u32) -> Result<(), MapError> {
+    let Some(map) = ebpf.map_mut(FREE_SLOTS_MAP) else {
+        return Ok(());
+    };
+    let mut stacks: ArrayOfMaps<_, Stack<MapData, u32>> = ArrayOfMaps::try_from(map)?;
+    for cpu in 0..cpus {
+        let mut free = Stack::<MapData, u32>::create(slots, 0)?;
+        // Pushed last, slot 0 is the first taken.
+        for index in (0..slots).rev() {
+            free.push(index, 0)?;
+        }
+        stacks.set(cpu, &free, 0)?;
+    }
+    Ok(())
 }
 
 /// Creates `dir` and removes the pins in it. Only files directly in `dir` are

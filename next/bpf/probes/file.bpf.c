@@ -46,7 +46,7 @@ static __always_inline void emit_path(__u16 kind, struct path *dir,
                      kind, current_task());
   if (!rec)
     return;
-  get_path_str(&path, &rec->buffer, &rec->body.path);
+  get_path_str(&path, &rec->buffer, &rec->body.path, PULSAR_SCRATCH_WORK(rec));
   PULSAR_OUTPUT(rec);
 }
 
@@ -88,7 +88,8 @@ static __always_inline void on_file_open(void *ctx, struct file *file) {
                      PULSAR_FILE_OPENED, current_task());
   if (!rec)
     return;
-  get_path_str(&path, &rec->buffer, &rec->body.filename);
+  get_path_str(&path, &rec->buffer, &rec->body.filename,
+               PULSAR_SCRATCH_WORK(rec));
   rec->body.flags = BPF_CORE_READ(file, f_flags);
   PULSAR_OUTPUT(rec);
 }
@@ -109,8 +110,10 @@ static __always_inline void on_path_link(void *ctx, struct dentry *old_dentry,
                      PULSAR_FILE_LINK, current_task());
   if (!rec)
     return;
-  get_path_str(&source, &rec->buffer, &rec->body.source);
-  get_path_str(&destination, &rec->buffer, &rec->body.destination);
+  get_path_str(&source, &rec->buffer, &rec->body.source,
+               PULSAR_SCRATCH_WORK(rec));
+  get_path_str(&destination, &rec->buffer, &rec->body.destination,
+               PULSAR_SCRATCH_WORK(rec));
   rec->body.flags = PULSAR_FILE_LINK_HARD;
   PULSAR_OUTPUT(rec);
 }
@@ -130,7 +133,8 @@ static __always_inline void on_path_symlink(void *ctx, struct path *dir,
                      PULSAR_FILE_LINK, current_task());
   if (!rec)
     return;
-  get_path_str(&path, &rec->buffer, &rec->body.source);
+  get_path_str(&path, &rec->buffer, &rec->body.source,
+               PULSAR_SCRATCH_WORK(rec));
   buffer_index_init(&rec->buffer, &rec->body.destination);
   buffer_append_str(&rec->buffer, &rec->body.destination, old_name, BUFFER_MAX,
                     0);
@@ -150,8 +154,10 @@ static __always_inline void on_path_rename(struct path *old_dir,
                      PULSAR_FILE_RENAME, current_task());
   if (!rec)
     return;
-  get_path_str(&source, &rec->buffer, &rec->body.source);
-  get_path_str(&destination, &rec->buffer, &rec->body.destination);
+  get_path_str(&source, &rec->buffer, &rec->body.source,
+               PULSAR_SCRATCH_WORK(rec));
+  get_path_str(&destination, &rec->buffer, &rec->body.destination,
+               PULSAR_SCRATCH_WORK(rec));
   PULSAR_OUTPUT(rec);
 }
 

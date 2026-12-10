@@ -22,9 +22,9 @@
 //
 // The verifier rejects a program that can return while holding a reservation.
 //
-// Variable-size kinds are built in a per-CPU scratch slot and copied into the
-// ring, because a reservation's size must be a compile-time constant and the
-// ring keeps all of it:
+// Variable-size kinds are built in a scratch slot of the CPU and copied into
+// the ring, because a reservation's size must be a compile-time constant and
+// the ring keeps all of it:
 //
 //   PULSAR_SCRATCH_TYPE(pulsar_process_exec); // once, at file scope
 //
@@ -35,10 +35,12 @@
 //     return 0;
 //   buffer_index_init(&rec->buffer, &rec->body.filename);
 //   ...
-//   PULSAR_OUTPUT(rec); // or pulsar_scratch_release()
+//   PULSAR_OUTPUT(rec); // or pulsar_scratch_release(rec)
 //
 // Once PULSAR_SCRATCH succeeded, exactly one of PULSAR_OUTPUT and
-// pulsar_scratch_release must follow; nothing checks it.
+// pulsar_scratch_release must follow; nothing checks it. When every slot of
+// the CPU is taken, PULSAR_SCRATCH returns NULL and the record is counted as
+// lost.
 //
 // The subject of a record is a task: usually the current one, the child for a
 // fork. Where no task is the subject, as for a packet, PULSAR_RESERVE_SUBJECT
@@ -236,36 +238,58 @@ static __always_inline void pulsar_discard(void *record) {
 
 // -------------------------- Variable-size records -------------------------
 
-// eBPF programs could interrupt each other, see "Are BPF programs preemptible?"
-// thread on the kernel BPF mailing list:
-// https://lore.kernel.org/bpf/878rhty100.fsf@cloudflare.com/T/#t
-#define MAX_PREEMPTION_NESTING_LEVEL 3
-
 // Largest header + body of a variable-size kind.
 #define PULSAR_SCRATCH_RECORD_MAX 256
 
-// Map values are 8-byte aligned. Saying so lets clang zero a slot with 8-byte
-// stores: with byte stores, a record needs more than it inlines, and clang 23
-// emits a call to memset, which can't be loaded.
+// Room in every slot for what helpers need while they build a record: the
+// path components of get_path_str, which checks that they fit.
+#define PULSAR_SCRATCH_WORK_MAX 1280
+
+// What a variable-size record is built in, too large for the BPF stack's 512
+// bytes. Map values are 8-byte aligned. Saying so lets clang zero a slot with
+// 8-byte stores: with byte stores, a record needs more than it inlines, and
+// clang 23 emits a call to memset, which can't be loaded.
 struct pulsar_scratch_slot {
-  __u8 bytes[PULSAR_SCRATCH_RECORD_MAX + sizeof(struct pulsar_buffer)];
+  __u8 record[PULSAR_SCRATCH_RECORD_MAX + sizeof(struct pulsar_buffer)];
+  __u8 work[PULSAR_SCRATCH_WORK_MAX];
+  // Its index among the slots of its CPU, to give it back.
+  __u32 index;
 } __attribute__((aligned(8)));
 
-// The BPF stack limit of 512 bytes is exceeded by a record with its buffer, so
-// we use a per-cpu array as a workaround.
-struct {
-  __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
-  __type(key, u32);
-  __type(value, struct pulsar_scratch_slot);
-  __uint(max_entries, MAX_PREEMPTION_NESTING_LEVEL);
-} pulsar_scratch SEC(".maps");
+// The working memory of the slot that @record is built in.
+#define PULSAR_SCRATCH_WORK(record)                                            \
+  (((struct pulsar_scratch_slot *)(record))->work)
 
+// The slots of each CPU. Userspace sets max_entries, the slots per CPU, at
+// load.
 struct {
   __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
-  __type(key, u32);
-  __type(value, u64);
+  __type(key, __u32);
+  __type(value, struct pulsar_scratch_slot);
   __uint(max_entries, 1);
-} pulsar_scratch_nesting SEC(".maps");
+} pulsar_slots SEC(".maps");
+
+// The indices of the free slots of one CPU. A program runs on one CPU from
+// start to end, but a run can be preempted, or interrupted, while it holds a
+// slot, and another run then takes another one. Taking a slot pops its index
+// and giving it back pushes it, both atomic under the stack's lock, so no two
+// runs ever hold the same slot. Userspace creates one stack per CPU with
+// exactly as many entries as slots: the kernel doesn't compare max_entries
+// with this template.
+struct pulsar_free_slots_stack {
+  __uint(type, BPF_MAP_TYPE_STACK);
+  __type(value, __u32);
+  __uint(max_entries, 1);
+};
+
+// The stack of free slots of every CPU, indexed by CPU: there is no per-CPU
+// stack map. Userspace sets max_entries, the possible CPUs, at load.
+struct {
+  __uint(type, BPF_MAP_TYPE_ARRAY_OF_MAPS);
+  __type(key, __u32);
+  __uint(max_entries, 1);
+  __array(values, struct pulsar_free_slots_stack);
+} pulsar_free_slots SEC(".maps");
 
 // Declares `struct <name>_scratch`: the record of a variable-size kind as it
 // is built in a scratch slot, with room for its tail bytes. <name> is the body
@@ -280,69 +304,57 @@ struct {
                      __builtin_offsetof(struct name##_record, tail),           \
                  "the scratch record must match the record of " #name);        \
   _Static_assert(sizeof(struct name##_scratch) <=                              \
-                     sizeof(struct pulsar_scratch_slot),                       \
+                     sizeof(((struct pulsar_scratch_slot *)0)->record),        \
                  "the record of " #name " doesn't fit in a scratch slot")
 
-// Get a value and increment it by one
-static __always_inline u64 sync_increment(u64 *value) {
-#ifdef FEATURE_ATOMICS
-  return __sync_fetch_and_add(value, 1);
-#else
-  // If we miss atomic operations, it still shouldn't cause problems:
-  // - the nesting levels are kept on a PERCPU array
-  // - even if an eBPF program interrupts this, the nesting level
-  //   will be left in a consistent state as all eBPF programs will
-  //   reset the counter to its previous value before exiting.
-  u64 old_value = *value;
-  *value += 1;
-  return old_value;
-#endif
+// Returned by pulsar_slot_pop when every slot of the CPU is taken.
+#define PULSAR_NO_SLOT ((__u32)~0u)
+
+// Pops the index of a free slot of this CPU, or PULSAR_NO_SLOT.
+//
+// Not inlined, because of the verifier of Linux 7.x: when it can't tell which
+// map a helper writes a value of, as for a map found in an array of maps, its
+// stack liveness assumes the largest value of any map the program uses (a
+// slot) and treats that much stack above @index as written. Inlined, the
+// caller's live stack would then count as dead, and reading it is rejected
+// ("slot poisoned by dead code elimination"). In its own frame, nothing above
+// @index is live.
+static __noinline __u32 pulsar_slot_pop(void) {
+  __u32 cpu = bpf_get_smp_processor_id();
+  void *free = bpf_map_lookup_elem(&pulsar_free_slots, &cpu);
+  __u32 index;
+  if (!free || bpf_map_pop_elem(free, &index))
+    return PULSAR_NO_SLOT;
+  return index;
 }
 
-// Decrement value by one
-static __always_inline u64 sync_decrement(u64 *value) {
-#ifdef FEATURE_ATOMICS
-  return __sync_fetch_and_sub(value, 1);
-#else
-  u64 old_value = *value;
-  *value -= 1;
-  return old_value;
-#endif
+// Pushes @index back on the stack of free slots of this CPU. A program never
+// moves to another CPU, so it is the stack the slot was taken from.
+static __always_inline void pulsar_slot_push(__u32 index) {
+  __u32 cpu = bpf_get_smp_processor_id();
+  void *free = bpf_map_lookup_elem(&pulsar_free_slots, &cpu);
+  if (!free || bpf_map_push_elem(free, &index, 0))
+    LOG_ERROR("can't give back scratch slot %d", index);
 }
 
-static __always_inline void pulsar_scratch_release(void) {
-  u32 zero = 0;
-  u64 *nesting_level = bpf_map_lookup_elem(&pulsar_scratch_nesting, &zero);
-  if (!nesting_level) {
-    LOG_ERROR("can't get nesting counter");
-    return;
+// Takes a free slot of this CPU, or NULL when all of them are taken.
+static __always_inline struct pulsar_scratch_slot *pulsar_slot_take(void) {
+  __u32 index = pulsar_slot_pop();
+  if (index == PULSAR_NO_SLOT)
+    return NULL;
+  struct pulsar_scratch_slot *slot = bpf_map_lookup_elem(&pulsar_slots, &index);
+  if (!slot) {
+    pulsar_slot_push(index);
+    return NULL;
   }
-  u64 old_value = sync_decrement(nesting_level);
-  if (old_value <= 0) {
-    LOG_ERROR("nesting_level = %d before decrement", old_value);
-    sync_increment(nesting_level);
-  }
+  slot->index = index;
+  return slot;
 }
 
-static __always_inline int pulsar_scratch_acquire(void) {
-  u32 zero = 0;
-  u64 *nesting_level = bpf_map_lookup_elem(&pulsar_scratch_nesting, &zero);
-  if (!nesting_level) {
-    LOG_ERROR("can't get nesting counter");
-    return -1;
-  }
-  u64 old_value = sync_increment(nesting_level);
-  if (old_value > 0) {
-    // This is not an error, but being so uncommon, it may sill make sense to
-    // log it
-    LOG_DEBUG("Preemption actually happend: nesting_level = %d", old_value + 1);
-  }
-  if (old_value >= MAX_PREEMPTION_NESTING_LEVEL) {
-    LOG_ERROR("nesting_level = %d", old_value);
-    sync_decrement(nesting_level);
-    return -1;
-  }
-  return old_value;
+// Gives back the slot that @record was built in.
+static __always_inline void pulsar_scratch_release(void *record) {
+  struct pulsar_scratch_slot *slot = record;
+  pulsar_slot_push(slot->index);
 }
 
 #define PULSAR_SCRATCH(type, class, kind, task)                                \
@@ -360,16 +372,9 @@ static __always_inline struct pulsar_record_header *
 pulsar_scratch_take(__u32 zeroed, __u32 class) {
   if (pulsar_shed_record(class))
     return NULL;
-  int nesting_level = pulsar_scratch_acquire();
-  if (nesting_level < 0) {
-    pulsar_count_lost();
-    return NULL;
-  }
-  u32 key = nesting_level;
-  struct pulsar_scratch_slot *slot = bpf_map_lookup_elem(&pulsar_scratch, &key);
+  struct pulsar_scratch_slot *slot = pulsar_slot_take();
   if (!slot) {
-    LOG_ERROR("can't get event memory for nesting level %d", nesting_level);
-    pulsar_scratch_release();
+    LOG_DEBUG("no free scratch slot");
     pulsar_count_lost();
     return NULL;
   }
@@ -420,7 +425,7 @@ static __always_inline void pulsar_output(void *record, __u32 data_offset,
       pulsar_count_lost();
     }
   }
-  pulsar_scratch_release();
+  pulsar_scratch_release(record);
 }
 
 #define PULSAR_SEQ_OUTPUT(seq, record)                                         \
@@ -441,5 +446,5 @@ static __always_inline void pulsar_seq_output(struct seq_file *seq,
     header->size = size;
     bpf_seq_write(seq, record, size);
   }
-  pulsar_scratch_release();
+  pulsar_scratch_release(record);
 }

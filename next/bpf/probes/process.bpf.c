@@ -312,7 +312,8 @@ int BPF_PROG(sched_process_exec, struct task_struct *p, pid_t old_pid,
 
   // We want to get the absolute path of the executable we're running.
   struct path path = BPF_CORE_READ(bprm, file, f_path);
-  get_path_str(&path, &rec->buffer, &rec->body.filename);
+  get_path_str(&path, &rec->buffer, &rec->body.filename,
+               PULSAR_SCRATCH_WORK(rec));
 
   // Check target and whitelist. The filename is the first field of the
   // buffer; when it is missing, the buffer holds bytes of an older record.
@@ -369,7 +370,8 @@ int seed_processes(struct bpf_iter__task *ctx) {
   struct file *exe = BPF_CORE_READ(task, mm, exe_file);
   if (exe) {
     struct path path = BPF_CORE_READ(exe, f_path);
-    get_path_str(&path, &rec->buffer, &rec->body.image);
+    get_path_str(&path, &rec->buffer, &rec->body.image,
+                 PULSAR_SCRATCH_WORK(rec));
   } else {
     buffer_index_init(&rec->buffer, &rec->body.image);
   }
