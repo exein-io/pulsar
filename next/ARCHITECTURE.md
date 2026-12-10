@@ -5,7 +5,7 @@ This is a prototype of a new architecture for Pulsar. It lives in `next/`, next 
 Today every module gets every event from a bus and keeps its own state. The prototype replaces the bus with one pipeline:
 
 ```text
-probes ─▶ ring buffer ─▶ ingest task ─▶ processor task ─▶ reporter tasks
+probes -> ring buffer -> ingest task -> processor task ─> reporter tasks
                                         decode, process table, detectors
 ```
 

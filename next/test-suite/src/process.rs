@@ -32,6 +32,9 @@ pub fn tests() -> Vec<Test> {
         Test::new("fork_exit", || Box::pin(fork_exit())),
         Test::new("exec_event", || Box::pin(exec_event())),
         Test::new("exec_event_argv_fits", || Box::pin(exec_event_argv_fits())),
+        Test::new("exec_event_empty_argument", || {
+            Box::pin(exec_event_empty_argument())
+        }),
         Test::new("exec_event_argv_too_long", || {
             Box::pin(exec_event_argv_too_long())
         }),
@@ -183,6 +186,26 @@ async fn exec_event_argv_fits() -> TestResult {
     Ok(expect(
         &recording,
         &[&Exec::of(child).argc(args.len()).argv(argv(&args, false))],
+    ))
+}
+
+/// An argv of one empty argument, as pkexec gets run with, keeps that argument.
+async fn exec_event_empty_argument() -> TestResult {
+    let path = exec_target()?;
+    let args = [""];
+    let Watched {
+        recording,
+        result: child,
+        ..
+    } = exec_in_child(None, path.clone(), args.map(String::from).to_vec()).await?;
+    Ok(expect(
+        &recording,
+        &[&only(
+            Exec::of(child)
+                .filename(path.as_str())
+                .argc(args.len())
+                .argv(argv(&args, false)),
+        )],
     ))
 }
 

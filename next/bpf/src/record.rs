@@ -202,12 +202,45 @@ impl<'a> Field<'a> {
         String::from_utf8_lossy(self.bytes)
     }
 
-    /// The NUL-separated strings of the field, like `argv`.
+    /// The NUL-terminated strings of the field, like `argv`. A field cut
+    /// before its last NUL ends with the beginning of a string.
     pub fn split_nul(&self) -> impl Iterator<Item = Cow<'a, str>> {
+        // Only an empty field has no strings: a lone NUL is one empty string.
+        let empty = self.bytes.is_empty();
         let bytes = self.bytes.strip_suffix(&[0]).unwrap_or(self.bytes);
         bytes
             .split(|byte| *byte == 0)
-            .filter(move |_| !bytes.is_empty())
+            .filter(move |_| !empty)
             .map(String::from_utf8_lossy)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn split(bytes: &[u8]) -> Vec<String> {
+        Field {
+            bytes,
+            cut: Cut::Whole,
+        }
+        .split_nul()
+        .map(String::from)
+        .collect()
+    }
+
+    #[test]
+    fn split_nul_keeps_empty_strings() {
+        assert_eq!(split(b""), Vec::<String>::new());
+        assert_eq!(split(b"\0"), [""]);
+        assert_eq!(split(b"a\0"), ["a"]);
+        assert_eq!(split(b"a\0b\0"), ["a", "b"]);
+        assert_eq!(split(b"\0b\0"), ["", "b"]);
+        assert_eq!(split(b"a\0\0"), ["a", ""]);
+    }
+
+    #[test]
+    fn split_nul_of_a_cut_field_ends_with_a_partial_string() {
+        assert_eq!(split(b"a\0bc"), ["a", "bc"]);
     }
 }
