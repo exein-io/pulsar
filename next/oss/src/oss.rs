@@ -79,7 +79,7 @@ pub struct Modules {
     #[serde(rename = "process-monitor")]
     pub process_monitor: Module<FilteringConfig>,
     #[serde(rename = "file-system-monitor")]
-    pub file_system_monitor: Module<FileSystemMonitorConfig>,
+    pub file_system_monitor: Module<NoConfig>,
     #[serde(rename = "network-monitor")]
     pub network_monitor: Module<NoConfig>,
     #[serde(rename = "rules-engine")]
@@ -95,13 +95,6 @@ pub struct Modules {
 /// The configuration of a module that has none.
 #[derive(Default, Deserialize)]
 pub struct NoConfig {}
-
-#[derive(Default, Deserialize)]
-pub struct FileSystemMonitorConfig {
-    /// Read only to warn: ELF detection (`ElfOpened`) was removed.
-    #[serde(default)]
-    pub elf_check: bool,
-}
 
 #[derive(Deserialize)]
 pub struct Module<C> {
@@ -186,9 +179,6 @@ impl<P: PayloadSet, T: ThreatKindSet> OssDefaults for PulsarBuilder<P, T> {
             self = self.probe(ProcessProbe);
         }
         if modules.file_system_monitor.enabled {
-            if modules.file_system_monitor.config.elf_check {
-                log::warn!("file-system-monitor: elf_check is ignored, ELF detection was removed");
-            }
             self = self.probe(FileProbe);
         }
         if modules.network_monitor.enabled {
