@@ -25,9 +25,10 @@ use tokio::{
 };
 
 use crate::{
+    detector::Detector,
     payload::PayloadSet,
     probe::Probe,
-    processor::{Detector, Input, Processor, Reporter, Stats, Tapped},
+    processor::{Input, Processor, Reporter, Stats, Tapped},
     seed,
     table::TableConfig,
     threat::{Threat, ThreatKindSet},

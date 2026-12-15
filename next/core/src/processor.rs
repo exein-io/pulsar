@@ -15,8 +15,9 @@ use tokio::sync::{broadcast, mpsc};
 use uuid::Uuid;
 
 use crate::{
-    event::{Event, Header, ProcessId, Subject},
-    payload::{PayloadKind, PayloadSet},
+    detector::{Detector, Found, KindFilter, OnEventCtx},
+    event::{Event, Header, Subject},
+    payload::PayloadSet,
     probe::{Decoded, Probe},
     seed::SeedProcess,
     table::{ProcessTable, TableConfig},
@@ -41,87 +42,6 @@ impl From<Record> for Input {
     fn from(record: Record) -> Self {
         Input::Record(record)
     }
-}
-
-/// The payload kinds a detector wants to see.
-pub enum Interest<K> {
-    All,
-    Kinds(Vec<K>),
-}
-
-impl<K: PayloadKind> Interest<K> {
-    /// Indexed by [`PayloadKind::index`].
-    fn mask(&self) -> Vec<bool> {
-        match self {
-            Interest::All => vec![true; K::ALL.len()],
-            Interest::Kinds(kinds) => {
-                let mut mask = vec![false; K::ALL.len()];
-                for kind in kinds {
-                    mask[kind.index()] = true;
-                }
-                mask
-            }
-        }
-    }
-}
-
-pub trait Detector<P: PayloadSet, T: ThreatKindSet>: Send + 'static {
-    fn name(&self) -> &'static str;
-
-    fn interest(&self) -> Interest<P::Kind>;
-
-    /// Must not block: it runs on the processor, between two records.
-    fn on_event(&mut self, event: &Arc<Event<P>>, cx: &mut DetectCtx<'_, P, T>);
-}
-
-/// What a detector can read, and how it reports.
-pub struct DetectCtx<'a, P, T> {
-    table: &'a ProcessTable<P>,
-    event: &'a Arc<Event<P>>,
-    detector: &'static str,
-    found: &'a mut Vec<Found<P, T>>,
-}
-
-impl<P, T> DetectCtx<'_, P, T> {
-    pub fn table(&self) -> &ProcessTable<P> {
-        self.table
-    }
-
-    /// Reports a threat triggered by the current event.
-    pub fn report(&mut self, kind: impl Into<T>, description: impl Into<String>) {
-        self.found.push(Found {
-            detector: self.detector,
-            kind: kind.into(),
-            description: description.into(),
-            event: Some(self.event.clone()),
-            process: self.event.header.subject.as_ref().map(Subject::id),
-        });
-    }
-
-    /// Reports a threat about a process, not tied to one event.
-    pub fn report_process(
-        &mut self,
-        process: ProcessId,
-        kind: impl Into<T>,
-        description: impl Into<String>,
-    ) {
-        self.found.push(Found {
-            detector: self.detector,
-            kind: kind.into(),
-            description: description.into(),
-            event: None,
-            process: Some(process),
-        });
-    }
-}
-
-/// A threat before the processor added the subject and lineage.
-struct Found<P, T> {
-    detector: &'static str,
-    kind: T,
-    description: String,
-    event: Option<Arc<Event<P>>>,
-    process: Option<ProcessId>,
 }
 
 pub type ReportError = Box<dyn std::error::Error + Send + Sync>;
@@ -159,12 +79,12 @@ pub struct Stats {
     pub threats: u64,
 }
 
-/// A detector with its [`Interest::mask`].
-type MaskedDetector<P, T> = (Vec<bool>, Box<dyn Detector<P, T>>);
+/// A detector with the filter of its [`Interest`](crate::detector::Interest).
+type FilteredDetector<P, T> = (KindFilter<<P as PayloadSet>::Kind>, Box<dyn Detector<P, T>>);
 
-pub struct Processor<P, T> {
+pub struct Processor<P: PayloadSet, T> {
     probes: HashMap<ProducerId, Box<dyn Probe<P>>>,
-    detectors: Vec<MaskedDetector<P, T>>,
+    detectors: Vec<FilteredDetector<P, T>>,
     table: ProcessTable<P>,
     cursor: LossCursor,
     tap: broadcast::Sender<Tapped<P, T>>,
@@ -193,7 +113,7 @@ impl<P: PayloadSet, T: ThreatKindSet> Processor<P, T> {
     }
 
     pub fn add_detector(&mut self, detector: Box<dyn Detector<P, T>>) {
-        self.detectors.push((detector.interest().mask(), detector));
+        self.detectors.push((detector.interest().filter(), detector));
     }
 
     pub fn table(&self) -> &ProcessTable<P> {
@@ -283,18 +203,13 @@ impl<P: PayloadSet, T: ThreatKindSet> Processor<P, T> {
                 payload,
             });
             self.table.remember(&event);
-            let kind = event.payload.kind().index();
-            for (interest, detector) in &mut self.detectors {
-                if !interest[kind] {
+            let kind = event.payload.kind();
+            for (filter, detector) in &mut self.detectors {
+                if !filter.wants(kind) {
                     continue;
                 }
-                let mut cx = DetectCtx {
-                    table: &self.table,
-                    event: &event,
-                    detector: detector.name(),
-                    found: &mut self.found,
-                };
-                detector.on_event(&event, &mut cx);
+                let mut cx = OnEventCtx::new(&self.table, &event, detector.name(), &mut self.found);
+                detector.on_event(&mut cx);
             }
             let _ = self.tap.send(Tapped::Event(event));
         }
@@ -317,7 +232,7 @@ impl<P: PayloadSet, T: ThreatKindSet> Processor<P, T> {
                 timestamp: SystemTime::now(),
             });
             self.stats.threats += 1;
-            let _ = self.tap.send(Tapped::Threat(threat.clone()));
+            let _ = self.tap.send(Tapped::Threat(Arc::clone(&threat)));
             threats.push(threat);
         }
     }

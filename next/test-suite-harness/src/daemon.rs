@@ -21,10 +21,11 @@ use anyhow::{Context, bail};
 use pulsar_next_core::{
     CoreConfig, Pulsar,
     daemon::PulsarBuilder,
+    detector::{Detector, Interest, OnEventCtx},
     event::Event,
     payload::{OssPayload, OssPayloadKind, PayloadSet},
     probe::ProcessProbe,
-    processor::{DetectCtx, Detector, Interest, Stats},
+    processor::Stats,
     threat::{OssThreatKind, ThreatKindSet},
 };
 use tokio::{
@@ -184,8 +185,8 @@ impl<P: PayloadSet, T: ThreatKindSet> Detector<P, T> for Collector<P> {
         Interest::All
     }
 
-    fn on_event(&mut self, event: &Arc<Event<P>>, _: &mut DetectCtx<'_, P, T>) {
+    fn on_event(&mut self, cx: &mut OnEventCtx<'_, P, T>) {
         // Fails only once the test stopped reading.
-        self.0.send(event.clone()).ok();
+        self.0.send(Arc::clone(cx.event())).ok();
     }
 }

@@ -1,13 +1,12 @@
 //! The rules engine as a detector: TOML rules over the events of any build,
 //! extension kinds included.
 
-use std::{path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 
 use engine::RuleEngine;
 use pulsar_next_core::{
-    event::Event,
+    detector::{Detector, Interest, OnEventCtx},
     payload::PayloadSet,
-    processor::{DetectCtx, Detector, Interest},
     threat::{RuleThreat, ThreatKindSet},
 };
 use serde::Deserialize;
@@ -41,8 +40,8 @@ impl<P: PayloadSet, T: ThreatKindSet> Detector<P, T> for RulesDetector<P> {
         Interest::Kinds(self.engine.kinds())
     }
 
-    fn on_event(&mut self, event: &Arc<Event<P>>, cx: &mut DetectCtx<'_, P, T>) {
-        for (rule, metadata) in self.engine.matches(event) {
+    fn on_event(&mut self, cx: &mut OnEventCtx<'_, P, T>) {
+        for (rule, metadata) in self.engine.matches(cx.event()) {
             cx.report(
                 RuleThreat {
                     rule: rule.to_string(),

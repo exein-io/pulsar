@@ -14,6 +14,7 @@
 //! [`compose_threat_kind!`].
 
 pub mod daemon;
+pub mod detector;
 pub mod event;
 pub mod payload;
 pub mod probe;

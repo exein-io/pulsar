@@ -2,12 +2,9 @@
 //! a trivial score; what it shows is a detector on an extension kind that
 //! reads the process table and reports an extension threat kind.
 
-use std::sync::Arc;
-
 use pulsar_next_core::{
-    event::Event,
+    detector::{Detector, Interest, OnEventCtx},
     payload::{PayloadKind, PayloadSet},
-    processor::{DetectCtx, Detector, Interest},
 };
 
 use crate::schema::{ExtPayload, ExtPayloadKind, ExtThreatKind};
@@ -26,11 +23,8 @@ impl Detector<ExtPayload, ExtThreatKind> for AnomalyStub {
         Interest::Kinds(vec![ExtPayloadKind::SyscallActivity])
     }
 
-    fn on_event(
-        &mut self,
-        event: &Arc<Event<ExtPayload>>,
-        cx: &mut DetectCtx<'_, ExtPayload, ExtThreatKind>,
-    ) {
+    fn on_event(&mut self, cx: &mut OnEventCtx<'_, ExtPayload, ExtThreatKind>) {
+        let event = cx.event();
         let ExtPayload::SyscallActivity { histogram, .. } = &event.payload else {
             return;
         };
