@@ -31,12 +31,12 @@ impl SmtpNotifier {
     }
 }
 
-impl<P: PayloadSet, T: ThreatKindSet> Reporter<P, T> for SmtpNotifier {
+impl<P: PayloadSet, T: ThreatKindSet, C: Send + Sync> Reporter<P, T, C> for SmtpNotifier {
     fn name(&self) -> &'static str {
         "smtp-notifier"
     }
 
-    async fn report(&mut self, threat: Arc<Threat<P, T>>) -> Result<(), ReportError> {
+    async fn report(&mut self, threat: Arc<Threat<P, T, C>>) -> Result<(), ReportError> {
         let config = &self.config;
         let image = threat
             .subject

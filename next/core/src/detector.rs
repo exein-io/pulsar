@@ -2,8 +2,13 @@
 //!
 //! Detectors run on the processor task. For every event, the processor calls
 //! each detector interested in the event's kind, one after another, in the
-//! order they were added. What they report becomes threats once the record
-//! is done.
+//! order they were added, after the build's tracker has seen the event. What
+//! they report becomes threats once the record is done.
+//!
+//! This module is separate from the processor's, so that the processor can't
+//! make an [`OnEventCtx`] from its fields: it has to go through
+//! `OnEventCtx::new`, which needs the proof that the tracker has seen the
+//! event.
 
 use std::{marker::PhantomData, sync::Arc};
 
@@ -12,6 +17,7 @@ use crate::{
     payload::{PayloadKind, PayloadSet},
     table::ProcessTable,
     threat::ThreatKindSet,
+    tracker::Seen,
 };
 
 /// The payload kinds a detector wants to see.
@@ -69,9 +75,9 @@ pub trait Detector<P: PayloadSet, T: ThreatKindSet>: Send + 'static {
     /// The kinds of events it gets. Read once, when it is added.
     fn interest(&self) -> Interest<P::Kind>;
 
-    /// Called for every event of a kind in [`Detector::interest`]. The event
-    /// is [`cx.event()`](OnEventCtx::event). Must not block: it runs on the
-    /// processor, between two records.
+    /// Called for every event of a kind in [`Detector::interest`], after the
+    /// tracker. The event is [`cx.event()`](OnEventCtx::event). Must not
+    /// block: it runs on the processor, between two records.
     fn on_event(&mut self, cx: &mut OnEventCtx<'_, P, T>);
 }
 
@@ -79,7 +85,7 @@ pub trait Detector<P: PayloadSet, T: ThreatKindSet>: Send + 'static {
 /// [`Detector::on_event`].
 pub struct OnEventCtx<'a, P, T> {
     /// The process table, with the event's record applied.
-    table: &'a ProcessTable<P>,
+    table: &'a ProcessTable,
     /// The event being handled.
     event: &'a Arc<Event<P>>,
     /// The name of the detector being called.
@@ -89,16 +95,17 @@ pub struct OnEventCtx<'a, P, T> {
 }
 
 impl<'a, P, T> OnEventCtx<'a, P, T> {
-    /// The context of a call of `detector` for `event`.
+    /// The context of a call of `detector`. The event comes from `seen`, so
+    /// it is one the tracker has seen.
     pub(crate) fn new(
-        table: &'a ProcessTable<P>,
-        event: &'a Arc<Event<P>>,
+        seen: Seen<'a, P>,
+        table: &'a ProcessTable,
         detector: &'static str,
         found: &'a mut Vec<Found<P, T>>,
     ) -> Self {
         Self {
             table,
-            event,
+            event: seen.event(),
             detector,
             found,
         }
@@ -112,7 +119,7 @@ impl<'a, P, T> OnEventCtx<'a, P, T> {
 
     /// The process table, with the event's record applied. It borrows the
     /// table, not `self`, so a detector can keep it while it reports.
-    pub fn table(&self) -> &'a ProcessTable<P> {
+    pub fn table(&self) -> &'a ProcessTable {
         self.table
     }
 

@@ -15,6 +15,7 @@ use pulsar_next_core::{
     payload::PayloadSet,
     probe::{FileProbe, NetworkProbe, ProcessProbe},
     threat::ThreatKindSet,
+    tracker::Tracker,
 };
 use pulsar_next_desktop_notifier::DesktopNotifier;
 use pulsar_next_rules_engine::RulesDetector;
@@ -172,7 +173,7 @@ pub trait OssDefaults: Sized {
     fn oss_defaults(self, config: &Config) -> anyhow::Result<Self>;
 }
 
-impl<P: PayloadSet, T: ThreatKindSet> OssDefaults for PulsarBuilder<P, T> {
+impl<P: PayloadSet, T: ThreatKindSet, K: Tracker<P>> OssDefaults for PulsarBuilder<P, T, K> {
     fn oss_defaults(mut self, config: &Config) -> anyhow::Result<Self> {
         let modules = &config.module;
         if modules.process_monitor.enabled {

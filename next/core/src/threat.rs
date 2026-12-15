@@ -15,6 +15,7 @@ use crate::{
 pub trait ThreatKindSet:
     Serialize + Clone + fmt::Debug + Send + Sync + From<RuleThreat> + 'static
 {
+    /// The name of the variant.
     fn name(&self) -> &'static str;
 }
 
@@ -65,11 +66,15 @@ compose_threat_kind! {
 /// A rule of the rules engine matched.
 #[derive(Clone, Debug, Serialize)]
 pub struct RuleThreat {
+    /// The rule's name.
     pub rule: String,
+    /// The rule's category.
     pub category: Category,
+    /// The rule's severity.
     pub severity: Severity,
 }
 
+/// The category of a rule, after the tactics of MITRE ATT&CK.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Category {
@@ -89,6 +94,7 @@ pub enum Category {
     ResourceDevelopment,
 }
 
+/// How severe the threats of a rule are.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
@@ -99,47 +105,50 @@ pub enum Severity {
 }
 
 /// A process as the process table knew it. Every field can be unknown.
-/// Under review, see [`table`](crate::table).
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct ProcessSnapshot {
+    /// Its pid.
     pub pid: Option<u32>,
+    /// When it was forked.
     pub start_time: Option<SystemTime>,
+    /// Its parent's pid.
     pub ppid: Option<u32>,
+    /// Its user id.
     pub uid: Option<u32>,
+    /// Its group id.
     pub gid: Option<u32>,
+    /// The file it executed last.
     pub image: Option<Text>,
+    /// The arguments of that exec.
     pub argv: Option<Argv>,
+    /// Its container; `None` also on the host.
     pub container: Option<Container>,
+    /// Whether it had exited.
     pub exited: bool,
 }
 
-/// An ancestor of the threat's subject, nearest first. Under review, see [`table`](crate::table).
-#[derive(Clone, Debug, Serialize)]
-#[serde(bound = "P: Serialize")]
-pub enum Ancestor<P> {
-    Known {
-        process: ProcessSnapshot,
-        /// Its last events before it forked the next process in the lineage.
-        window: Vec<Arc<Event<P>>>,
-        /// Records were lost while the window was filled.
-        window_spans_gap: bool,
-    },
-    /// Records that would name it were lost.
-    Unknown { pid: Option<u32> },
-}
-
+/// What a detector found, completed by the processor. `C` is the context of
+/// the build's tracker, [`Empty`](crate::tracker::Empty) without one.
 #[derive(Serialize)]
-pub struct Threat<P, T> {
+pub struct Threat<P, T, C> {
     /// UUID v7: sorts by creation time.
     pub id: Uuid,
+    /// The name of the detector that reported it.
     pub detector: &'static str,
+    /// What the detector found.
     pub kind: T,
+    /// The detector's description of it.
     pub description: String,
-    /// The event that triggered it; `None` for detections over a window.
+    /// The event that triggered it; `None` for a threat about a process, not
+    /// tied to one event.
     pub event: Option<Arc<Event<P>>>,
-    /// Under review, see [`table`](crate::table).
+    /// The process it is about, as the table knew it when the processor
+    /// built the threat. Every field is unknown for a threat about no
+    /// process.
     pub subject: ProcessSnapshot,
-    /// Under review, see [`table`](crate::table).
-    pub lineage: Vec<Ancestor<P>>,
+    /// What the build's tracker attaches to it: its
+    /// [`context`](crate::tracker::Tracker::context) of the subject.
+    pub context: C,
+    /// When the processor built it.
     pub timestamp: SystemTime,
 }

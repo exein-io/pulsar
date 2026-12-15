@@ -27,6 +27,7 @@ use pulsar_next_core::{
     probe::ProcessProbe,
     processor::Stats,
     threat::{OssThreatKind, ThreatKindSet},
+    tracker::NoTracker,
 };
 use tokio::{
     sync::{mpsc, oneshot},
@@ -91,7 +92,9 @@ impl<P: PayloadSet> TestDaemon<P> {
     /// read. The daemon has the OSS threat kinds: probes never see them.
     pub async fn start_with(
         configure: impl FnOnce(&mut CoreConfig),
-        probes: impl FnOnce(PulsarBuilder<P, OssThreatKind>) -> PulsarBuilder<P, OssThreatKind>,
+        probes: impl FnOnce(
+            PulsarBuilder<P, OssThreatKind, NoTracker>,
+        ) -> PulsarBuilder<P, OssThreatKind, NoTracker>,
     ) -> anyhow::Result<Self> {
         let mut config = CoreConfig::default();
         config.loader.pin_dir = PIN_DIR.into();

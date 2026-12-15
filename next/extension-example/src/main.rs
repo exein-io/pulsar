@@ -2,14 +2,16 @@
 //! pulsar-enterprise would be, from public APIs only. Needs root.
 //!
 //! The extension adds a probe that counts syscalls per process, its payload
-//! and threat kind, a detector, a reporter and a rule (`rules/`). Its rule is
-//! loaded with the others when `rules_path` in the configuration covers it.
+//! and threat kind, a tracker, a detector, a reporter and a rule (`rules/`).
+//! Its rule is loaded with the others when `rules_path` in the configuration
+//! covers it.
 
 mod detector;
 mod probe;
 mod reporter;
 mod schema;
 mod syscalls;
+mod tracker;
 
 use std::path::PathBuf;
 
@@ -19,6 +21,7 @@ use tokio::signal::unix::{SignalKind, signal};
 
 use crate::{
     detector::AnomalyStub, probe::SyscallProbe, reporter::PlatformStub, schema::ExtPulsar,
+    tracker::DepthTracker,
 };
 
 /// Its own, so it can run next to pulsard-next.
@@ -42,10 +45,14 @@ async fn main() -> anyhow::Result<()> {
     let mut core = config.core()?;
     core.loader.pin_dir = PathBuf::from(PIN_DIR);
 
-    let pulsar = ExtPulsar::builder(core)
+    let builder = ExtPulsar::builder_with(core, DepthTracker::default());
+    let detector = AnomalyStub {
+        depths: builder.tracked(),
+    };
+    let pulsar = builder
         .oss_defaults(&config)?
         .probe(SyscallProbe)
-        .detector(AnomalyStub)
+        .detector(detector)
         .reporter(PlatformStub)
         .build()
         .await?;

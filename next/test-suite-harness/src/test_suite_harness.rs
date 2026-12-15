@@ -13,6 +13,7 @@ use std::process::ExitCode;
 
 use pulsar_next_core::{
     daemon::PulsarBuilder, payload::OssPayload, probe::ProcessProbe, threat::OssThreatKind,
+    tracker::NoTracker,
 };
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -68,8 +69,8 @@ where
 /// [`watch`] with the probes `probes` adds to the process probe.
 pub async fn watch_with<A, R, F>(
     probes: impl FnOnce(
-        PulsarBuilder<OssPayload, OssThreatKind>,
-    ) -> PulsarBuilder<OssPayload, OssThreatKind>,
+        PulsarBuilder<OssPayload, OssThreatKind, NoTracker>,
+    ) -> PulsarBuilder<OssPayload, OssThreatKind, NoTracker>,
     args: A,
     f: F,
 ) -> anyhow::Result<Watched<R>>

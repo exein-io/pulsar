@@ -1,70 +1,56 @@
 //! Stand-in for pulsar-enterprise's platform connector: prints every threat as
-//! one JSON line in the shape the platform receives, with the attack graph
-//! taken from the lineage.
+//! one JSON line in the shape the platform receives, with the depth of its
+//! process from the extension's tracker.
 
 use std::sync::Arc;
 
 use pulsar_next_core::{
     event::Event,
     processor::{ReportError, Reporter},
-    threat::{Ancestor, ProcessSnapshot, Threat, ThreatKindSet},
+    threat::{Threat, ThreatKindSet},
 };
 use serde::Serialize;
 
-use crate::schema::{ExtPayload, ExtThreatKind};
+use crate::{
+    schema::{ExtPayload, ExtThreatKind},
+    tracker::Depth,
+};
 
+/// Prints threats to stdout.
 pub struct PlatformStub;
 
+/// A threat as the platform receives it.
 #[derive(Serialize)]
 struct PlatformThreat<'a> {
+    /// The threat's id.
     id: String,
+    /// The name of the threat kind.
     threat_type: &'static str,
+    /// The threat kind, with its fields.
     threat: &'a ExtThreatKind,
+    /// The detector that reported it.
     detector: &'static str,
+    /// The detector's description of it.
     description: &'a str,
+    /// The event that triggered it.
     event: Option<&'a Event<ExtPayload>>,
-    /// The subject, then its ancestors, nearest first.
-    attack_graph: Vec<GraphNode<'a>>,
-}
-
-#[derive(Serialize)]
-struct GraphNode<'a> {
+    /// The pid of its process.
     pid: Option<u32>,
+    /// The image of its process.
     image: Option<&'a str>,
-    /// Events the platform would receive with the node.
-    events: usize,
+    /// The depth of its process.
+    depth: Depth,
 }
 
-impl GraphNode<'_> {
-    fn of(process: &ProcessSnapshot, events: usize) -> GraphNode<'_> {
-        GraphNode {
-            pid: process.pid,
-            image: process.image.as_ref().map(|image| image.value.as_str()),
-            events,
-        }
-    }
-}
-
-impl Reporter<ExtPayload, ExtThreatKind> for PlatformStub {
+impl Reporter<ExtPayload, ExtThreatKind, Depth> for PlatformStub {
     fn name(&self) -> &'static str {
         "platform-stub"
     }
 
     async fn report(
         &mut self,
-        threat: Arc<Threat<ExtPayload, ExtThreatKind>>,
+        threat: Arc<Threat<ExtPayload, ExtThreatKind, Depth>>,
     ) -> Result<(), ReportError> {
-        let mut attack_graph = vec![GraphNode::of(&threat.subject, 0)];
-        attack_graph.extend(threat.lineage.iter().map(|ancestor| match ancestor {
-            Ancestor::Known {
-                process, window, ..
-            } => GraphNode::of(process, window.len()),
-            Ancestor::Unknown { pid } => GraphNode {
-                pid: *pid,
-                image: None,
-                events: 0,
-            },
-        }));
         let message = PlatformThreat {
             id: threat.id.to_string(),
             threat_type: threat.kind.name(),
@@ -72,7 +58,13 @@ impl Reporter<ExtPayload, ExtThreatKind> for PlatformStub {
             detector: threat.detector,
             description: &threat.description,
             event: threat.event.as_deref(),
-            attack_graph,
+            pid: threat.subject.pid,
+            image: threat
+                .subject
+                .image
+                .as_ref()
+                .map(|image| image.value.as_str()),
+            depth: threat.context,
         };
         println!("{}", serde_json::to_string(&message)?);
         Ok(())

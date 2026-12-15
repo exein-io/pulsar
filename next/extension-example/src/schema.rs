@@ -2,6 +2,8 @@
 
 use pulsar_next_core::Pulsar;
 
+use crate::tracker::Depth;
+
 pulsar_next_core::compose_payload! {
     pub ExtPayload, kind = ExtPayloadKind {
         /// The syscalls of a process, counted until it exited.
@@ -22,4 +24,4 @@ pulsar_next_core::compose_threat_kind! {
 }
 
 /// Pulsar with the extension.
-pub type ExtPulsar = Pulsar<ExtPayload, ExtThreatKind>;
+pub type ExtPulsar = Pulsar<ExtPayload, ExtThreatKind, Depth>;

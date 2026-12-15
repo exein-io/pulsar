@@ -18,20 +18,22 @@ use std::{
 use pulsar_next_core::{
     payload::PayloadSet,
     processor::{ReportError, Reporter},
-    threat::{Ancestor, ProcessSnapshot, Threat, ThreatKindSet},
+    threat::{ProcessSnapshot, Threat, ThreatKindSet},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 const UNIX_SOCK_PATHS: [&str; 3] = ["/dev/log", "/var/run/syslog", "/var/run/log"];
 const PRIORITY: u8 = 25; // facility * 8 + severity. facility: daemon (3); severity: alert (1)
 
-impl<P: PayloadSet, T: ThreatKindSet> Reporter<P, T> for ThreatLogger {
+impl<P: PayloadSet, T: ThreatKindSet, C: Serialize + Send + Sync> Reporter<P, T, C>
+    for ThreatLogger
+{
     fn name(&self) -> &'static str {
         "threat-logger"
     }
 
-    async fn report(&mut self, threat: Arc<Threat<P, T>>) -> Result<(), ReportError> {
+    async fn report(&mut self, threat: Arc<Threat<P, T, C>>) -> Result<(), ReportError> {
         if let Err(e) = self.process(&threat) {
             self.syslog = None;
             return Err(format!("writing to logs failed: {e}, syslog disabled").into());
@@ -136,9 +138,9 @@ impl ThreatLogger {
         }
     }
 
-    fn process<P: PayloadSet, T: ThreatKindSet>(
+    fn process<P: PayloadSet, T: ThreatKindSet, C: Serialize>(
         &mut self,
-        threat: &Threat<P, T>,
+        threat: &Threat<P, T, C>,
     ) -> Result<(), ThreatLoggerError> {
         let json_threat = OnceCell::new();
         let json_threat = || -> Result<&String, ThreatLoggerError> {
@@ -167,8 +169,8 @@ impl ThreatLogger {
     }
 }
 
-/// One line for the threat, one per ancestor.
-fn plaintext<P: PayloadSet, T: ThreatKindSet>(threat: &Threat<P, T>, color: bool) -> String {
+/// One line for the threat.
+fn plaintext<P: PayloadSet, T: ThreatKindSet, C>(threat: &Threat<P, T, C>, color: bool) -> String {
     let time = threat
         .timestamp
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -187,24 +189,6 @@ fn plaintext<P: PayloadSet, T: ThreatKindSet>(threat: &Threat<P, T>, color: bool
     );
     if let Some(event) = &threat.event {
         let _ = write!(out, " {:?}", event.payload);
-    }
-    // The lineage is under review, see pulsar_next_core::table.
-    for ancestor in &threat.lineage {
-        let _ = match ancestor {
-            Ancestor::Known {
-                process: ancestor,
-                window,
-                window_spans_gap,
-            } => write!(
-                out,
-                "\n  <- {} ({} recent events{})",
-                process(ancestor),
-                window.len(),
-                if *window_spans_gap { ", some lost" } else { "" }
-            ),
-            Ancestor::Unknown { pid: Some(pid) } => write!(out, "\n  <- ? ({pid})"),
-            Ancestor::Unknown { pid: None } => write!(out, "\n  <- ?"),
-        };
     }
     out
 }

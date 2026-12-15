@@ -23,3 +23,6 @@ thiserror = { workspace = true }
 tokio = { workspace = true, features = ["fs", "macros", "rt", "sync", "time"] }
 uuid = { workspace = true, features = ["serde", "v7"] }
 validatron = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

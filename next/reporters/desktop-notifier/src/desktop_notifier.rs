@@ -21,12 +21,12 @@ impl DesktopNotifier {
     }
 }
 
-impl<P: PayloadSet, T: ThreatKindSet> Reporter<P, T> for DesktopNotifier {
+impl<P: PayloadSet, T: ThreatKindSet, C: Send + Sync> Reporter<P, T, C> for DesktopNotifier {
     fn name(&self) -> &'static str {
         "desktop-notifier"
     }
 
-    async fn report(&mut self, threat: Arc<Threat<P, T>>) -> Result<(), ReportError> {
+    async fn report(&mut self, threat: Arc<Threat<P, T, C>>) -> Result<(), ReportError> {
         let title = format!("Pulsar detector {} identified a threat", threat.detector);
         let mut body = format!("{} - {}", threat.kind.name(), threat.description);
         if let Some(event) = &threat.event {

@@ -1,9 +1,19 @@
 //! The processor: the one consumer of the ring. It decodes records, keeps the
-//! process table, runs detectors and completes their threats.
+//! process table, calls the tracker and the detectors, and completes their
+//! threats.
+//!
+//! For each record, in this order:
+//!
+//! 1. the table applies it, and tells the tracker about every process it adds
+//!    or removes;
+//! 2. for each of the record's events, the tracker sees it, then every
+//!    detector interested in its kind;
+//! 3. each threat the detectors reported gets its subject from the table and
+//!    its context from the tracker.
 //!
 //! The core, [`Processor::process`], is synchronous and never blocks.
-//! [`Processor::run`] drives it from a tokio channel; embedders and tests can
-//! call `process` themselves.
+//! [`Processor::run`] drives it from a tokio channel; embedders can call
+//! `process` themselves.
 
 use std::{collections::HashMap, future::Future, sync::Arc, time::SystemTime};
 
@@ -14,6 +24,8 @@ use pulsar_next_bpf::{
 use tokio::sync::{broadcast, mpsc};
 use uuid::Uuid;
 
+#[cfg(doc)]
+use crate::tracker::Tracked;
 use crate::{
     detector::{Detector, Found, KindFilter, OnEventCtx},
     event::{Event, Header, Subject},
@@ -23,12 +35,14 @@ use crate::{
     table::{ProcessTable, TableConfig},
     threat::{Threat, ThreatKindSet},
     time::boot_to_system,
+    tracker::{Tracker, track},
 };
 
 /// What the processor consumes, in stream order.
 pub enum Input {
+    /// A record read from the ring.
     Record(Record),
-    /// Processes read from /proc at start, placed where the reading finished.
+    /// Processes running at start, placed where reading them finished.
     Seed(Vec<SeedProcess>),
     /// Records the probes shed since the last count, about here in the
     /// stream: they are counted every second or so.
@@ -44,31 +58,50 @@ impl From<Record> for Input {
     }
 }
 
+/// What a reporter returns when it fails to report a threat.
 pub type ReportError = Box<dyn std::error::Error + Send + Sync>;
 
 /// Receives threats on its own task, from a queue that drops the oldest
-/// threat when the reporter falls behind.
-pub trait Reporter<P: PayloadSet, T: ThreatKindSet>: Send + 'static {
+/// threat when the reporter falls behind. `C` is the context the build's
+/// tracker attaches to threats.
+pub trait Reporter<P: PayloadSet, T: ThreatKindSet, C>: Send + 'static {
+    /// Its name, for the logs.
     fn name(&self) -> &'static str;
 
+    /// Reports one threat. An error is logged, and the next threat comes
+    /// anyway.
     fn report(
         &mut self,
-        threat: Arc<Threat<P, T>>,
+        threat: Arc<Threat<P, T, C>>,
     ) -> impl Future<Output = Result<(), ReportError>> + Send;
 }
 
 /// Everything the processor produced, for the tap. Lossy.
-#[derive(Clone)]
-pub enum Tapped<P, T> {
+pub enum Tapped<P, T, C> {
+    /// An event, after the detectors saw it.
     Event(Arc<Event<P>>),
-    Threat(Arc<Threat<P, T>>),
+    /// A threat.
+    Threat(Arc<Threat<P, T, C>>),
 }
 
+// Written out: a derive would require every parameter to be `Clone`.
+impl<P, T, C> Clone for Tapped<P, T, C> {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Event(event) => Self::Event(Arc::clone(event)),
+            Self::Threat(threat) => Self::Threat(Arc::clone(threat)),
+        }
+    }
+}
+
+/// Counts since start.
 #[derive(Clone, Debug, Default)]
 pub struct Stats {
+    /// Records read from the ring.
     pub records: u64,
     /// Records that failed validation or decoding.
     pub invalid: u64,
+    /// Records of a producer no probe decodes.
     pub unknown_producer: u64,
     /// Records lost in the kernel, seen as jumps of the header's counter.
     pub lost: u64,
@@ -76,29 +109,47 @@ pub struct Stats {
     pub shed: Shed,
     /// Runs of probe programs the kernel skipped (`recursion_misses`).
     pub missed: u64,
+    /// Threats built.
     pub threats: u64,
 }
 
 /// A detector with the filter of its [`Interest`](crate::detector::Interest).
 type FilteredDetector<P, T> = (KindFilter<<P as PayloadSet>::Kind>, Box<dyn Detector<P, T>>);
 
-pub struct Processor<P: PayloadSet, T> {
+/// The one consumer of the ring. See the [module documentation](self).
+pub struct Processor<P: PayloadSet, T, K: Tracker<P>> {
+    /// The probes, by the producer of their records.
     probes: HashMap<ProducerId, Box<dyn Probe<P>>>,
+    /// The detectors, in the order they were added.
     detectors: Vec<FilteredDetector<P, T>>,
-    table: ProcessTable<P>,
+    /// What the processor knows about each process.
+    table: ProcessTable,
+    /// The build's tracker. Detectors get it as a [`Tracked`].
+    tracker: Arc<K>,
+    /// Finds the records lost in the kernel.
     cursor: LossCursor,
-    tap: broadcast::Sender<Tapped<P, T>>,
+    /// Where every event and threat goes, for observers.
+    tap: broadcast::Sender<Tapped<P, T, K::Ctx>>,
+    /// The record being processed, decoded. Kept to reuse its allocations.
     decoded: Decoded<P>,
+    /// What detectors reported about the record being processed.
     found: Vec<Found<P, T>>,
+    /// Counts since start.
     stats: Stats,
 }
 
-impl<P: PayloadSet, T: ThreatKindSet> Processor<P, T> {
-    pub fn new(table: TableConfig, tap: broadcast::Sender<Tapped<P, T>>) -> Self {
+impl<P: PayloadSet, T: ThreatKindSet, K: Tracker<P>> Processor<P, T, K> {
+    /// A processor with no probes and no detectors yet.
+    pub fn new(
+        table: TableConfig,
+        tracker: Arc<K>,
+        tap: broadcast::Sender<Tapped<P, T, K::Ctx>>,
+    ) -> Self {
         Self {
             probes: HashMap::new(),
             detectors: Vec::new(),
             table: ProcessTable::new(table),
+            tracker,
             cursor: LossCursor::default(),
             tap,
             decoded: Decoded::default(),
@@ -112,30 +163,34 @@ impl<P: PayloadSet, T: ThreatKindSet> Processor<P, T> {
         self.probes.insert(producer, probe);
     }
 
+    /// Adds a detector after the others.
     pub fn add_detector(&mut self, detector: Box<dyn Detector<P, T>>) {
-        self.detectors.push((detector.interest().filter(), detector));
+        self.detectors
+            .push((detector.interest().filter(), detector));
     }
 
-    pub fn table(&self) -> &ProcessTable<P> {
+    /// What the processor knows about each process.
+    pub fn table(&self) -> &ProcessTable {
         &self.table
     }
 
+    /// Counts since start.
     pub fn stats(&self) -> &Stats {
         &self.stats
     }
 
     /// Processes one input and appends the threats it caused to `threats`.
-    pub fn process(&mut self, input: Input, threats: &mut Vec<Arc<Threat<P, T>>>) {
+    pub fn process(&mut self, input: Input, threats: &mut Vec<Arc<Threat<P, T, K::Ctx>>>) {
         match input {
             Input::Record(record) => self.record(&record, threats),
-            Input::Seed(processes) => self.table.seed(processes),
+            Input::Seed(processes) => self.table.seed(processes, &*self.tracker),
             Input::Shed(shed) => {
                 self.stats.shed += shed;
-                self.table.note_loss(shed.total());
+                self.tracker.on_loss(shed.total());
             }
             Input::Missed(missed) => {
                 self.stats.missed += missed;
-                self.table.note_loss(missed);
+                self.tracker.on_loss(missed);
             }
         }
     }
@@ -144,7 +199,7 @@ impl<P: PayloadSet, T: ThreatKindSet> Processor<P, T> {
     pub async fn run(
         mut self,
         mut inputs: mpsc::Receiver<Input>,
-        threats: broadcast::Sender<Arc<Threat<P, T>>>,
+        threats: broadcast::Sender<Arc<Threat<P, T, K::Ctx>>>,
     ) -> Stats {
         let mut found = Vec::new();
         while let Some(input) = inputs.recv().await {
@@ -157,7 +212,8 @@ impl<P: PayloadSet, T: ThreatKindSet> Processor<P, T> {
         self.stats
     }
 
-    fn record(&mut self, record: &Record, threats: &mut Vec<Arc<Threat<P, T>>>) {
+    /// Decodes `record` into `self.decoded`, then handles it.
+    fn record(&mut self, record: &Record, threats: &mut Vec<Arc<Threat<P, T, K::Ctx>>>) {
         self.stats.records += 1;
         let view = match record.view() {
             Ok(view) => view,
@@ -170,7 +226,7 @@ impl<P: PayloadSet, T: ThreatKindSet> Processor<P, T> {
         let lost = self.cursor.advance(view.header());
         if lost > 0 {
             self.stats.lost += u64::from(lost);
-            self.table.note_loss(u64::from(lost));
+            self.tracker.on_loss(u64::from(lost));
         }
         let Some(probe) = self.probes.get(&view.producer()) else {
             self.stats.unknown_producer += 1;
@@ -184,7 +240,7 @@ impl<P: PayloadSet, T: ThreatKindSet> Processor<P, T> {
         }
 
         let raw = view.header();
-        let mut header = Header {
+        let header = Header {
             timestamp: boot_to_system(raw.timestamp),
             source: probe.spec().name,
             subject: view.subject().map(Subject::from),
@@ -192,23 +248,36 @@ impl<P: PayloadSet, T: ThreatKindSet> Processor<P, T> {
             container: None,
             fork_time: None,
         };
+        self.handle(header, raw.timestamp, threats);
+    }
+
+    /// Handles the record in `self.decoded`, whose header is `header` before
+    /// enrichment, and whose boot-clock time is `timestamp`. Steps 1 to 3 of
+    /// the [module documentation](self).
+    fn handle(
+        &mut self,
+        mut header: Header,
+        timestamp: u64,
+        threats: &mut Vec<Arc<Threat<P, T, K::Ctx>>>,
+    ) {
         if let (Some(lifecycle), Some(subject)) = (&self.decoded.lifecycle, &header.subject) {
-            self.table.apply(subject, raw.timestamp, lifecycle);
+            self.table
+                .apply(subject, timestamp, lifecycle, &*self.tracker);
         }
-        self.table.enrich(&mut header);
+        self.table.enrich(&mut header, &*self.tracker);
 
         for payload in self.decoded.payloads.drain(..) {
             let event = Arc::new(Event {
                 header: header.clone(),
                 payload,
             });
-            self.table.remember(&event);
+            let seen = track(&*self.tracker, &event, &self.table);
             let kind = event.payload.kind();
             for (filter, detector) in &mut self.detectors {
                 if !filter.wants(kind) {
                     continue;
                 }
-                let mut cx = OnEventCtx::new(&self.table, &event, detector.name(), &mut self.found);
+                let mut cx = OnEventCtx::new(seen, &self.table, detector.name(), &mut self.found);
                 detector.on_event(&mut cx);
             }
             let _ = self.tap.send(Tapped::Event(event));
@@ -225,15 +294,177 @@ impl<P: PayloadSet, T: ThreatKindSet> Processor<P, T> {
                     .process
                     .map(|id| self.table.snapshot(id))
                     .unwrap_or_default(),
-                lineage: found
-                    .process
-                    .map(|id| self.table.lineage(id))
-                    .unwrap_or_default(),
+                context: self.tracker.context(found.process),
                 timestamp: SystemTime::now(),
             });
             self.stats.threats += 1;
             let _ = self.tap.send(Tapped::Threat(Arc::clone(&threat)));
             threats.push(threat);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::{
+        detector::Interest,
+        payload::OssPayload,
+        table::Lifecycle,
+        threat::{Category, OssThreatKind, RuleThreat, Severity},
+        tracker::{TableChange, Tracked},
+    };
+
+    /// Writes down each of its calls, and what detectors tell it.
+    #[derive(Default)]
+    struct Log(Mutex<Vec<String>>);
+
+    impl Log {
+        fn push(&self, entry: String) {
+            self.0.lock().unwrap().push(entry);
+        }
+
+        fn take(&self) -> Vec<String> {
+            std::mem::take(&mut self.0.lock().unwrap())
+        }
+    }
+
+    impl Tracker<OssPayload> for Log {
+        /// The log until the threat was built.
+        type Ctx = Vec<String>;
+
+        fn on_change(&self, change: &TableChange, _: &ProcessTable) {
+            self.push(match change {
+                TableChange::Added { id, forked, .. } => format!("added {} {forked}", id.pid),
+                TableChange::Removed { id } => format!("removed {}", id.pid),
+            });
+        }
+
+        fn on_event(&self, event: &Arc<Event<OssPayload>>, _: &ProcessTable) {
+            self.push(format!("event {}", pid(event)));
+        }
+
+        fn on_loss(&self, records: u64) {
+            self.push(format!("lost {records}"));
+        }
+
+        fn context(&self, process: Option<crate::event::ProcessId>) -> Vec<String> {
+            self.push(format!("context {}", process.unwrap().pid));
+            self.0.lock().unwrap().clone()
+        }
+    }
+
+    /// Writes into the log through the tracker, and reports every event.
+    struct Reporting(Tracked<Log>);
+
+    impl Detector<OssPayload, OssThreatKind> for Reporting {
+        fn name(&self) -> &'static str {
+            "reporting"
+        }
+
+        fn interest(&self) -> Interest<crate::payload::OssPayloadKind> {
+            Interest::All
+        }
+
+        fn on_event(&mut self, cx: &mut OnEventCtx<'_, OssPayload, OssThreatKind>) {
+            let pid = pid(cx.event());
+            self.0.get(cx).push(format!("detector {pid}"));
+            let threat = RuleThreat {
+                rule: "test".to_string(),
+                category: Category::Generic,
+                severity: Severity::Low,
+            };
+            cx.report(threat, "test");
+        }
+    }
+
+    fn pid(event: &Event<OssPayload>) -> u32 {
+        event.header.subject.as_ref().unwrap().pid
+    }
+
+    /// The subject of a process whose start time is its pid, in seconds.
+    fn subject(pid: u32, ppid: u32) -> Subject {
+        Subject {
+            pid,
+            ppid,
+            uid: 0,
+            gid: 0,
+            start_time: u64::from(pid) * 1_000_000_000,
+            exec_id: 0,
+            cgroup_id: 0,
+        }
+    }
+
+    fn processor() -> Processor<OssPayload, OssThreatKind, Log> {
+        let (tap, _) = broadcast::channel(16);
+        let mut processor: Processor<OssPayload, OssThreatKind, Log> =
+            Processor::new(TableConfig::default(), Arc::default(), tap);
+        let tracked = Tracked::new(Arc::clone(&processor.tracker));
+        processor.add_detector(Box::new(Reporting(tracked)));
+        processor
+    }
+
+    /// Handles a fork record of `pid` from `ppid`, at boot-clock time
+    /// `timestamp`.
+    fn fork(
+        processor: &mut Processor<OssPayload, OssThreatKind, Log>,
+        pid: u32,
+        ppid: u32,
+        timestamp: u64,
+    ) -> Vec<Arc<Threat<OssPayload, OssThreatKind, Vec<String>>>> {
+        processor.decoded.clear();
+        processor.decoded.lifecycle = Some(Lifecycle::Fork { membership: None });
+        processor.decoded.payloads.push(OssPayload::Fork {
+            ppid,
+            uid: 0,
+            gid: 0,
+        });
+        let header = Header {
+            timestamp: SystemTime::UNIX_EPOCH,
+            source: "test",
+            subject: Some(subject(pid, ppid)),
+            image: None,
+            container: None,
+            fork_time: None,
+        };
+        let mut threats = Vec::new();
+        processor.handle(header, timestamp, &mut threats);
+        threats
+    }
+
+    #[test]
+    fn the_tracker_sees_a_record_before_the_detectors_and_the_threats() {
+        let mut processor = processor();
+        let init = SeedProcess {
+            pid: 1,
+            ppid: 0,
+            start_time: 1_000_000_000,
+            exact_start: true,
+            uid: 0,
+            gid: 0,
+            image: None,
+            membership: None,
+        };
+        processor.process(Input::Seed(vec![init]), &mut Vec::new());
+        let threats = fork(&mut processor, 10, 1, 0);
+        let order = [
+            "added 1 false",
+            "added 10 true",
+            "event 10",
+            "detector 10",
+            "context 10",
+        ];
+        assert_eq!(threats.len(), 1);
+        assert_eq!(threats[0].context, order);
+        assert_eq!(threats[0].subject.pid, Some(10));
+    }
+
+    #[test]
+    fn the_tracker_hears_of_losses() {
+        let mut processor = processor();
+        processor.process(Input::Missed(2), &mut Vec::new());
+        assert_eq!(processor.tracker.take(), ["lost 2"]);
     }
 }
