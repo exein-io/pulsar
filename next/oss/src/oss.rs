@@ -12,6 +12,7 @@ use pulsar_next_bpf::loader::{
 use pulsar_next_core::{
     CoreConfig,
     daemon::PulsarBuilder,
+    module,
     payload::PayloadSet,
     probe::{FileProbe, NetworkProbe, ProcessProbe},
     threat::ThreatKindSet,
@@ -168,47 +169,86 @@ impl Config {
     }
 }
 
-/// Adds the OSS probes, detectors and reporters that `config` enables.
+/// Adds the OSS modules, with the parts of those that `config` enables.
 pub trait OssDefaults: Sized {
     fn oss_defaults(self, config: &Config) -> anyhow::Result<Self>;
 }
 
 impl<P: PayloadSet, T: ThreatKindSet, K: Tracker<P>> OssDefaults for PulsarBuilder<P, T, K> {
-    fn oss_defaults(mut self, config: &Config) -> anyhow::Result<Self> {
+    fn oss_defaults(self, config: &Config) -> anyhow::Result<Self> {
         let modules = &config.module;
-        if modules.process_monitor.enabled {
-            self = self.probe(ProcessProbe);
-        }
-        if modules.file_system_monitor.enabled {
-            self = self.probe(FileProbe);
-        }
-        if modules.network_monitor.enabled {
-            self = self.probe(NetworkProbe);
-        }
-        if modules.rules_engine.enabled {
-            self = self.detector(RulesDetector::<P>::new(&modules.rules_engine.config)?);
-        }
-        if modules.threat_logger.enabled {
-            let (logger, syslog_unreachable) = ThreatLogger::new(&modules.threat_logger.config);
-            if syslog_unreachable {
-                log::warn!("threat-logger: syslog unreachable");
-            }
-            self = self.reporter(logger);
-        }
-        if modules.desktop_notifier.enabled {
-            let config = modules
-                .desktop_notifier
-                .config()
-                .context("module.desktop-notifier")?;
-            self = self.reporter(DesktopNotifier::new(config));
-        }
-        if modules.smtp_notifier.enabled {
-            let config = modules
-                .smtp_notifier
-                .config()
-                .context("module.smtp-notifier")?;
-            self = self.reporter(SmtpNotifier::new(config)?);
-        }
-        Ok(self)
+        let builder = add(
+            self,
+            "process-monitor",
+            modules.process_monitor.enabled,
+            |module| Ok(module.probe(ProcessProbe)),
+        )?;
+        let builder = add(
+            builder,
+            "file-system-monitor",
+            modules.file_system_monitor.enabled,
+            |module| Ok(module.probe(FileProbe)),
+        )?;
+        let builder = add(
+            builder,
+            "network-monitor",
+            modules.network_monitor.enabled,
+            |module| Ok(module.probe(NetworkProbe)),
+        )?;
+        let builder = add(
+            builder,
+            "rules-engine",
+            modules.rules_engine.enabled,
+            |module| {
+                let rules = RulesDetector::<P>::new(&modules.rules_engine.config)?;
+                Ok(module.detector(rules))
+            },
+        )?;
+        let builder = add(
+            builder,
+            "threat-logger",
+            modules.threat_logger.enabled,
+            |module| {
+                let (logger, syslog_unreachable) = ThreatLogger::new(&modules.threat_logger.config);
+                if syslog_unreachable {
+                    log::warn!("threat-logger: syslog unreachable");
+                }
+                Ok(module.reporter(logger))
+            },
+        )?;
+        let builder = add(
+            builder,
+            "desktop-notifier",
+            modules.desktop_notifier.enabled,
+            |module| {
+                let config = modules.desktop_notifier.config()?;
+                Ok(module.reporter(DesktopNotifier::new(config)))
+            },
+        )?;
+        add(
+            builder,
+            "smtp-notifier",
+            modules.smtp_notifier.enabled,
+            |module| {
+                let config = modules.smtp_notifier.config()?;
+                Ok(module.reporter(SmtpNotifier::new(config)?))
+            },
+        )
     }
+}
+
+/// Adds the module `name` to `builder`, with the parts `parts` gives it when
+/// it is `enabled`, or else as disabled. `parts` runs only for an enabled
+/// module, so a disabled one may have an incomplete configuration.
+fn add<P: PayloadSet, T: ThreatKindSet, K: Tracker<P>>(
+    builder: PulsarBuilder<P, T, K>,
+    name: &'static str,
+    enabled: bool,
+    parts: impl FnOnce(module::Module<P, T, K::Ctx>) -> anyhow::Result<module::Module<P, T, K::Ctx>>,
+) -> anyhow::Result<PulsarBuilder<P, T, K>> {
+    if !enabled {
+        return Ok(builder.disabled_module(name));
+    }
+    let parts = parts(module::Module::new(name)).with_context(|| format!("module.{name}"))?;
+    Ok(builder.module(parts))
 }

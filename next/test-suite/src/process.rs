@@ -498,7 +498,7 @@ async fn ignore_self() -> TestResult {
     for ignore_self in [false, true] {
         let daemon = TestDaemon::start_with(
             |config| config.filtering.ignore_self = ignore_self,
-            |pulsar| pulsar.probe(ProcessProbe).probe(FileProbe),
+            |probes| probes.probe(ProcessProbe).probe(FileProbe),
         )
         .await?;
         std::fs::File::open(&path)?;

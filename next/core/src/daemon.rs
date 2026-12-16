@@ -1,5 +1,5 @@
-//! Composing and running Pulsar: probes, a tracker, detectors and reporters
-//! around one processor.
+//! Composing and running Pulsar: modules of probes, detectors and reporters,
+//! and a tracker, around one processor.
 
 use std::{
     future::{self, Future, IntoFuture},
@@ -25,9 +25,8 @@ use tokio::{
 };
 
 use crate::{
-    detector::Detector,
+    module::{Module, check_names},
     payload::{OssPayload, PayloadSet},
-    probe::Probe,
     processor::{Input, Processor, Reporter, Stats, Tapped},
     seed,
     table::TableConfig,
@@ -70,29 +69,29 @@ impl Default for CoreConfig {
     }
 }
 
-/// Starts a reporter's task, given its queue of threats.
-type StartReporter<P, T, C> =
-    Box<dyn FnOnce(broadcast::Receiver<Arc<Threat<P, T, C>>>) -> JoinHandle<()> + Send>;
-
 /// Pulsar before it starts: made by [`Pulsar::builder`] or
 /// [`Pulsar::builder_with`], started by [`PulsarBuilder::build`].
 pub struct PulsarBuilder<P, T, K: Tracker<P>> {
     /// How the core runs.
     config: CoreConfig,
-    /// The probes to load.
-    probes: Vec<Box<dyn Probe<P>>>,
     /// The tracker, shared with the detectors through [`Tracked`].
     tracker: Arc<K>,
-    /// The detectors, in the order they were added.
-    detectors: Vec<Box<dyn Detector<P, T>>>,
-    /// How to start each reporter.
-    reporters: Vec<StartReporter<P, T, K::Ctx>>,
+    /// The modules, in the order they were added.
+    modules: Vec<Module<P, T, K::Ctx>>,
 }
 
 impl<P: PayloadSet, T: ThreatKindSet, K: Tracker<P>> PulsarBuilder<P, T, K> {
-    /// Adds a probe.
-    pub fn probe(mut self, probe: impl Probe<P>) -> Self {
-        self.probes.push(Box::new(probe));
+    /// Adds a module after the others. Its detectors are called after those
+    /// of the modules before it.
+    pub fn module(mut self, module: Module<P, T, K::Ctx>) -> Self {
+        self.modules.push(module);
+        self
+    }
+
+    /// Adds a module that the configuration turns off. It has no parts, but
+    /// no other module can take its name.
+    pub fn disabled_module(mut self, name: &'static str) -> Self {
+        self.modules.push(Module::new(name));
         self
     }
 
@@ -101,22 +100,9 @@ impl<P: PayloadSet, T: ThreatKindSet, K: Tracker<P>> PulsarBuilder<P, T, K> {
         Tracked::new(Arc::clone(&self.tracker))
     }
 
-    /// Adds a detector after the others: for every event, it is called after
-    /// them.
-    pub fn detector(mut self, detector: impl Detector<P, T>) -> Self {
-        self.detectors.push(Box::new(detector));
-        self
-    }
-
-    /// Adds a reporter, which gets every threat on its own task.
-    pub fn reporter(mut self, reporter: impl Reporter<P, T, K::Ctx>) -> Self {
-        self.reporters.push(Box::new(|threats| {
-            tokio::spawn(run_reporter(reporter, threats))
-        }));
-        self
-    }
-
-    /// Starts everything, in an order that loses nothing at start:
+    /// Starts everything, in an order that loses nothing at start. Fails when
+    /// two modules have the same name, or two of their probes, detectors or
+    /// reporters do (see [`module`](crate::module)).
     ///
     /// 1. Remove stale pins and load every object; the first creates the ring.
     /// 2. Start reading the ring and the processor.
@@ -127,28 +113,36 @@ impl<P: PayloadSet, T: ThreatKindSet, K: Tracker<P>> PulsarBuilder<P, T, K> {
     ///    without BTF); the stream already knows the processes started since
     ///    step 4.
     /// 6. Attach the other probes, then start the reporters.
-    pub async fn build(mut self) -> anyhow::Result<Pulsar<P, T, K::Ctx>> {
+    pub async fn build(self) -> anyhow::Result<Pulsar<P, T, K::Ctx>> {
+        check_names(&self.modules)?;
+        let mut probes = Vec::new();
+        let mut detectors = Vec::new();
+        let mut starts = Vec::new();
+        for module in self.modules {
+            probes.extend(module.probes);
+            detectors.extend(module.detectors);
+            starts.extend(module.reporters.into_iter().map(|reporter| reporter.start));
+        }
         // Lifecycle probes first: they must be attached before the running
         // processes are read.
-        self.probes.sort_by_key(|probe| !probe.reports_lifecycle());
+        probes.sort_by_key(|probe| !probe.reports_lifecycle());
         let config = self.config;
 
         let mut loader = Loader::new(config.loader.clone())?;
         let mut loaded = Vec::new();
         let (tap, _) = broadcast::channel(config.tap_queue);
         let mut processor = Processor::new(config.table.clone(), self.tracker, tap.clone());
-        for probe in self.probes {
+        for probe in probes {
             let object = loader.load(probe.spec())?;
             let lifecycle = probe.reports_lifecycle();
             processor.add_probe(object.producer(), probe);
             loaded.push((object, lifecycle));
         }
-        for detector in self.detectors {
+        for detector in detectors {
             processor.add_detector(detector);
         }
         let (threats, _) = broadcast::channel(config.threat_queue);
-        let reporters: Vec<_> = self
-            .reporters
+        let reporters: Vec<_> = starts
             .into_iter()
             .map(|start| (start, threats.subscribe()))
             .collect();
@@ -333,7 +327,7 @@ fn install_rules(
 }
 
 /// Hands `reporter` the threats from `threats` until the processor is gone.
-async fn run_reporter<P: PayloadSet, T: ThreatKindSet, C: Send + Sync + 'static>(
+pub(crate) async fn run_reporter<P: PayloadSet, T: ThreatKindSet, C: Send + Sync + 'static>(
     mut reporter: impl Reporter<P, T, C>,
     mut threats: broadcast::Receiver<Arc<Threat<P, T, C>>>,
 ) {
@@ -394,10 +388,8 @@ impl<P: PayloadSet, T: ThreatKindSet, C> Pulsar<P, T, C> {
     ) -> PulsarBuilder<P, T, K> {
         PulsarBuilder {
             config,
-            probes: Vec::new(),
             tracker: Arc::new(tracker),
-            detectors: Vec::new(),
-            reporters: Vec::new(),
+            modules: Vec::new(),
         }
     }
 

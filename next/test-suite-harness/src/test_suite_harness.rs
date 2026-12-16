@@ -11,16 +11,13 @@ mod vm;
 
 use std::process::ExitCode;
 
-use pulsar_next_core::{
-    daemon::PulsarBuilder, payload::OssPayload, probe::ProcessProbe, threat::OssThreatKind,
-    tracker::NoTracker,
-};
+use pulsar_next_core::{payload::OssPayload, probe::ProcessProbe};
 use serde::{Serialize, de::DeserializeOwned};
 
 pub use outcome::{Outcome, Test, TestResult, Verdict};
 
 use crate::{
-    daemon::{Recording, TestDaemon},
+    daemon::{Probes, Recording, TestDaemon},
     helper::Helper,
 };
 
@@ -63,14 +60,12 @@ where
     R: Serialize + DeserializeOwned + Send + 'static,
     F: Fn(A) -> R,
 {
-    watch_with(|pulsar| pulsar, args, f).await
+    watch_with(|probes| probes, args, f).await
 }
 
 /// [`watch`] with the probes `probes` adds to the process probe.
 pub async fn watch_with<A, R, F>(
-    probes: impl FnOnce(
-        PulsarBuilder<OssPayload, OssThreatKind, NoTracker>,
-    ) -> PulsarBuilder<OssPayload, OssThreatKind, NoTracker>,
+    probes: impl FnOnce(Probes<OssPayload>) -> Probes<OssPayload>,
     args: A,
     f: F,
 ) -> anyhow::Result<Watched<R>>
@@ -81,7 +76,7 @@ where
 {
     let helper = Helper::spawn(args, f)?;
     let daemon =
-        TestDaemon::start_with(|_| {}, |pulsar| probes(pulsar.probe(ProcessProbe))).await?;
+        TestDaemon::start_with(|_| {}, |module| probes(module.probe(ProcessProbe))).await?;
     let pid = helper.pid();
     let result = helper.finish().await?;
     let recording = daemon.stop_after_exit(pid).await?;

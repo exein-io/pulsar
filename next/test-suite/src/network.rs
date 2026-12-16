@@ -103,7 +103,7 @@ where
     R: Serialize + DeserializeOwned + Send + 'static,
     F: Fn(A) -> R,
 {
-    watch_with(|pulsar| pulsar.probe(NetworkProbe), args, f).await
+    watch_with(|probes| probes.probe(NetworkProbe), args, f).await
 }
 
 fn host(address: SocketAddr) -> Option<Host> {

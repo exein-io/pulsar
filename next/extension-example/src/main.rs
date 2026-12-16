@@ -16,6 +16,7 @@ mod tracker;
 use std::path::PathBuf;
 
 use clap::Parser;
+use pulsar_next_core::module::Module;
 use pulsar_next_oss::{Config, OssDefaults};
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -51,9 +52,9 @@ async fn main() -> anyhow::Result<()> {
     };
     let pulsar = builder
         .oss_defaults(&config)?
-        .probe(SyscallProbe)
-        .detector(detector)
-        .reporter(PlatformStub)
+        .module(Module::new("syscall-monitor").probe(SyscallProbe))
+        .module(Module::new("anomaly-stub").detector(detector))
+        .module(Module::new("platform-stub").reporter(PlatformStub))
         .build()
         .await?;
     log::info!("pulsard-example running");

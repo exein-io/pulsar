@@ -79,7 +79,7 @@ where
             config.loader.ring_size = page;
             configure(config);
         },
-        |pulsar| pulsar.probe(ProcessProbe).probe(probe),
+        |probes| probes.probe(ProcessProbe).probe(probe),
     )
     .await?;
     let pid = helper.pid();

@@ -55,7 +55,7 @@ async fn slots(slots_per_cpu: u32, shared: bool) -> TestResult {
             config.loader.slots_per_cpu = slots_per_cpu;
             config.loader.shared_slots = shared;
         },
-        |pulsar| pulsar.probe(ProcessProbe).probe(FileProbe),
+        |probes| probes.probe(ProcessProbe).probe(FileProbe),
     )
     .await?;
     let pid = helper.pid();
@@ -114,7 +114,7 @@ async fn no_mixed_records() -> TestResult {
     })?
     .run_timeout(FLOOD * 10);
     let daemon =
-        TestDaemon::start_with(|_| {}, |pulsar| pulsar.probe(ProcessProbe).probe(FileProbe))
+        TestDaemon::start_with(|_| {}, |probes| probes.probe(ProcessProbe).probe(FileProbe))
             .await?
             .read_timeout(FLOOD * 10);
     let pid = flood.pid();

@@ -67,7 +67,7 @@ where
     R: Serialize + DeserializeOwned + Send + 'static,
     F: Fn(A) -> R,
 {
-    watch_with(|pulsar| pulsar.probe(FileProbe), args, f).await
+    watch_with(|probes| probes.probe(FileProbe), args, f).await
 }
 
 /// An empty directory for the test `test`.

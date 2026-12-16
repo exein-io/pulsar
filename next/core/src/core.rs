@@ -1,6 +1,6 @@
 //! Pulsar's userspace core: the event model, the process table, the processor
-//! and the builder that wires probes, a tracker, detectors and reporters
-//! together.
+//! and the builder that wires modules of probes, detectors and reporters,
+//! and a tracker, together.
 //!
 //! ```text
 //! ring (pulsar_next_bpf) ─▶ ingest task ─▶ processor task ─▶ threats ─▶ reporter tasks
@@ -19,6 +19,7 @@
 pub mod daemon;
 pub mod detector;
 pub mod event;
+pub mod module;
 pub mod payload;
 pub mod probe;
 pub mod processor;

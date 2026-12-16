@@ -38,6 +38,7 @@
 //!     CoreConfig, Pulsar,
 //!     detector::{Detector, Interest, OnEventCtx},
 //!     event::{Event, ProcessId},
+//!     module::Module,
 //!     payload::{OssPayload, OssPayloadKind},
 //!     probe::ProcessProbe,
 //!     processor::{ReportError, Reporter},
@@ -130,9 +131,8 @@
 //!     execs: builder.tracked(),
 //! };
 //! let pulsar = builder
-//!     .probe(ProcessProbe)
-//!     .detector(detector)
-//!     .reporter(Print)
+//!     .module(Module::new("process-monitor").probe(ProcessProbe))
+//!     .module(Module::new("exec-limit").detector(detector).reporter(Print))
 //!     .build()
 //!     .await?;
 //! pulsar.await?;

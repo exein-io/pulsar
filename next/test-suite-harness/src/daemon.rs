@@ -20,14 +20,14 @@ use std::{sync::Arc, time::Duration};
 use anyhow::{Context, bail};
 use pulsar_next_core::{
     CoreConfig, Pulsar,
-    daemon::PulsarBuilder,
     detector::{Detector, Interest, OnEventCtx},
     event::Event,
+    module::Module,
     payload::{OssPayload, OssPayloadKind, PayloadSet},
     probe::ProcessProbe,
     processor::Stats,
     threat::{OssThreatKind, ThreatKindSet},
-    tracker::NoTracker,
+    tracker::Empty,
 };
 use tokio::{
     sync::{mpsc, oneshot},
@@ -36,6 +36,9 @@ use tokio::{
 };
 
 use crate::{Outcome, Verdict};
+
+/// The module of a test's probes.
+pub type Probes<P> = Module<P, OssThreatKind, Empty>;
 
 /// Not the daemon's: a start removes stale pins, which would break a
 /// `pulsard-next` running on the same machine.
@@ -82,19 +85,18 @@ impl TestDaemon {
     /// With the OSS probes and the configuration `configure` makes of the
     /// default.
     pub async fn start_configured(configure: impl FnOnce(&mut CoreConfig)) -> anyhow::Result<Self> {
-        Self::start_with(configure, |pulsar| pulsar.probe(ProcessProbe)).await
+        Self::start_with(configure, |probes| probes.probe(ProcessProbe)).await
     }
 }
 
 impl<P: PayloadSet> TestDaemon<P> {
     /// With the configuration `configure` makes of the default, and the
-    /// probes `probes` adds. Returns once they are attached and /proc was
-    /// read. The daemon has the OSS threat kinds: probes never see them.
+    /// probes `probes` adds to a module of their own. Returns once they are
+    /// attached and /proc was read. The daemon has the OSS threat kinds:
+    /// probes never see them.
     pub async fn start_with(
         configure: impl FnOnce(&mut CoreConfig),
-        probes: impl FnOnce(
-            PulsarBuilder<P, OssThreatKind, NoTracker>,
-        ) -> PulsarBuilder<P, OssThreatKind, NoTracker>,
+        probes: impl FnOnce(Probes<P>) -> Probes<P>,
     ) -> anyhow::Result<Self> {
         let mut config = CoreConfig::default();
         config.loader.pin_dir = PIN_DIR.into();
@@ -102,8 +104,9 @@ impl<P: PayloadSet> TestDaemon<P> {
         config.filtering.ignore_self = false;
         configure(&mut config);
         let (collected, events) = mpsc::unbounded_channel();
-        let running = probes(Pulsar::builder(config))
-            .detector(Collector(collected))
+        let running = Pulsar::builder(config)
+            .module(probes(Module::new("probes")))
+            .module(Module::new("collector").detector(Collector(collected)))
             .build()
             .await
             .context("starting the daemon")?;
