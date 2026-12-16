@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - probes are built with `-mcpu=v3` instead of the host clang's default ISA, clang before 20 produced v1 bytecode that the verifier rejected in `process-monitor`
 - riscv64: open flags of `FileOpened` and `ElfOpened` events are decoded with the kernel's values, most `O_*` flags were checked and displayed as other flags. `Truncate log files` and `Shell history truncation` now detect truncation and no longer trigger on `O_DSYNC` and `O_SYNC` opens, `SSH related file changes` no longer triggers on read-only `O_NOCTTY` opens
 - `Suspicious command targeting /proc filesystem` rule no longer triggers on balenaOS's container engine (`/usr/bin/balena-engine`, the single binary behind its runc, shim and daemon symlinks) reading its own `/proc/<pid>/maps` at start, as it already did not for runc, docker, containerd, crio, podman and crun
-- `Open sensitive file` rule no longer triggers on `runuser`, on the `sshd-session`, `unix_chkpwd` and `systemd-userwork` login helpers, nor on `crond` on distributions that merge `/usr/sbin` into `/usr/bin`
+- `Open sensitive file` rule no longer triggers on `runuser`, on the `sshd-session` and `unix_chkpwd` login helpers, nor on `crond` on distributions that merge `/usr/sbin` into `/usr/bin`
 
 ### Changed
 
