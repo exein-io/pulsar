@@ -1,9 +1,10 @@
 //! Modules: the named parts of a build, such as `network-monitor`.
 //!
 //! A module groups the probes, detectors and reporters that a configuration
-//! turns on or off as one. Its name is the one users know, such as a section
-//! of the configuration. Modules are fixed when Pulsar is built: none can be
-//! started or stopped while it runs.
+//! turns on or off as one. Its name is the one users know: a section of the
+//! configuration, and what [`Status`](crate::observer::Status) reports on.
+//! Modules are fixed when Pulsar is built: none can be started or stopped
+//! while it runs.
 //!
 //! A build adds its modules with [`PulsarBuilder::module`], and the ones its
 //! configuration turns off with [`PulsarBuilder::disabled_module`].
@@ -25,7 +26,7 @@ use crate::{
     detector::Detector,
     payload::PayloadSet,
     probe::Probe,
-    processor::Reporter,
+    processor::{Count, Reporter},
     threat::{Threat, ThreatKindSet},
 };
 
@@ -37,6 +38,8 @@ pub(crate) type StartReporter<P, T, C> =
 pub(crate) struct ModuleReporter<P, T, C> {
     /// The reporter's name.
     pub(crate) name: &'static str,
+    /// The threats it lost because it fell behind.
+    pub(crate) dropped: Arc<Count>,
     /// Starts it.
     pub(crate) start: StartReporter<P, T, C>,
 }
@@ -46,6 +49,9 @@ pub(crate) struct ModuleReporter<P, T, C> {
 pub struct Module<P, T, C> {
     /// Its name.
     pub(crate) name: &'static str,
+    /// Whether the configuration turns it on. A disabled module has no
+    /// parts.
+    pub(crate) enabled: bool,
     /// Its probes.
     pub(crate) probes: Vec<Box<dyn Probe<P>>>,
     /// Its detectors, in the order they were added.
@@ -59,9 +65,18 @@ impl<P, T, C> Module<P, T, C> {
     pub fn new(name: &'static str) -> Self {
         Self {
             name,
+            enabled: true,
             probes: Vec::new(),
             detectors: Vec::new(),
             reporters: Vec::new(),
+        }
+    }
+
+    /// The module `name`, turned off.
+    pub(crate) fn disabled(name: &'static str) -> Self {
+        Self {
+            enabled: false,
+            ..Self::new(name)
         }
     }
 }
@@ -82,9 +97,11 @@ impl<P: PayloadSet, T: ThreatKindSet, C: Send + Sync + 'static> Module<P, T, C> 
 
     /// Adds a reporter, which gets every threat on its own task.
     pub fn reporter(mut self, reporter: impl Reporter<P, T, C>) -> Self {
+        let dropped = Arc::new(Count::default());
         self.reporters.push(ModuleReporter {
             name: reporter.name(),
-            start: Box::new(|threats| tokio::spawn(run_reporter(reporter, threats))),
+            dropped: Arc::clone(&dropped),
+            start: Box::new(|threats| tokio::spawn(run_reporter(reporter, threats, dropped))),
         });
         self
     }
@@ -219,17 +236,14 @@ mod tests {
         let modules = [
             TestModule::new("a").probe(TestProbe).detector(Named("x")),
             TestModule::new("b").reporter(Named("x")),
-            TestModule::new("c"),
+            TestModule::disabled("c"),
         ];
         check_names(&modules).unwrap();
     }
 
     #[test]
-    fn a_module_name_is_taken_once() {
-        let modules = [
-            TestModule::new("a").detector(Named("x")),
-            TestModule::new("a"),
-        ];
+    fn a_module_name_is_taken_once_even_by_a_disabled_module() {
+        let modules = [TestModule::new("a"), TestModule::disabled("a")];
         assert_eq!(error(&modules), "two modules named a");
     }
 

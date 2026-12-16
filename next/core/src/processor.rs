@@ -15,7 +15,15 @@
 //! [`Processor::run`] drives it from a tokio channel; embedders can call
 //! `process` themselves.
 
-use std::{collections::HashMap, future::Future, sync::Arc, time::SystemTime};
+use std::{
+    collections::HashMap,
+    future::Future,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::SystemTime,
+};
 
 use pulsar_next_bpf::{
     ProducerId,
@@ -113,6 +121,58 @@ pub struct Stats {
     pub threats: u64,
 }
 
+/// [`Stats`] as the processor counts them: readable while it runs.
+#[derive(Debug, Default)]
+pub(crate) struct Counters {
+    pub(crate) records: Count,
+    pub(crate) invalid: Count,
+    pub(crate) unknown_producer: Count,
+    pub(crate) lost: Count,
+    pub(crate) shed_control: Count,
+    pub(crate) shed_bulk: Count,
+    pub(crate) missed: Count,
+    pub(crate) threats: Count,
+}
+
+impl Counters {
+    /// The counts so far.
+    pub(crate) fn stats(&self) -> Stats {
+        Stats {
+            records: self.records.get(),
+            invalid: self.invalid.get(),
+            unknown_producer: self.unknown_producer.get(),
+            lost: self.lost.get(),
+            shed: Shed {
+                control: self.shed_control.get(),
+                bulk: self.shed_bulk.get(),
+            },
+            missed: self.missed.get(),
+            threats: self.threats.get(),
+        }
+    }
+}
+
+/// A count that any task can add to and read.
+///
+/// A u64 can't overflow here: the processor handles less than a million
+/// records a second, and at a million additions a second a u64 lasts more
+/// than 500,000 years. A count is atomic only to be read from other tasks,
+/// so it is added to and read with `Relaxed`: it orders no other memory.
+#[derive(Debug, Default)]
+pub(crate) struct Count(AtomicU64);
+
+impl Count {
+    /// Adds `n`.
+    pub(crate) fn add(&self, n: u64) {
+        self.0.fetch_add(n, Ordering::Relaxed);
+    }
+
+    /// The count. It may miss the latest additions of other tasks.
+    pub(crate) fn get(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
 /// A detector with the filter of its [`Interest`](crate::detector::Interest).
 type FilteredDetector<P, T> = (KindFilter<<P as PayloadSet>::Kind>, Box<dyn Detector<P, T>>);
 
@@ -134,8 +194,8 @@ pub struct Processor<P: PayloadSet, T, K: Tracker<P>> {
     decoded: Decoded<P>,
     /// What detectors reported about the record being processed.
     found: Vec<Found<P, T>>,
-    /// Counts since start.
-    stats: Stats,
+    /// Counts since start, readable while the processor runs.
+    counters: Arc<Counters>,
 }
 
 impl<P: PayloadSet, T: ThreatKindSet, K: Tracker<P>> Processor<P, T, K> {
@@ -154,7 +214,7 @@ impl<P: PayloadSet, T: ThreatKindSet, K: Tracker<P>> Processor<P, T, K> {
             tap,
             decoded: Decoded::default(),
             found: Vec::new(),
-            stats: Stats::default(),
+            counters: Arc::default(),
         }
     }
 
@@ -175,8 +235,13 @@ impl<P: PayloadSet, T: ThreatKindSet, K: Tracker<P>> Processor<P, T, K> {
     }
 
     /// Counts since start.
-    pub fn stats(&self) -> &Stats {
-        &self.stats
+    pub fn stats(&self) -> Stats {
+        self.counters.stats()
+    }
+
+    /// The counts, for reading while the processor runs.
+    pub(crate) fn counters(&self) -> Arc<Counters> {
+        Arc::clone(&self.counters)
     }
 
     /// Processes one input and appends the threats it caused to `threats`.
@@ -185,11 +250,12 @@ impl<P: PayloadSet, T: ThreatKindSet, K: Tracker<P>> Processor<P, T, K> {
             Input::Record(record) => self.record(&record, threats),
             Input::Seed(processes) => self.table.seed(processes, &*self.tracker),
             Input::Shed(shed) => {
-                self.stats.shed += shed;
+                self.counters.shed_control.add(shed.control);
+                self.counters.shed_bulk.add(shed.bulk);
                 self.tracker.on_loss(shed.total());
             }
             Input::Missed(missed) => {
-                self.stats.missed += missed;
+                self.counters.missed.add(missed);
                 self.tracker.on_loss(missed);
             }
         }
@@ -209,32 +275,32 @@ impl<P: PayloadSet, T: ThreatKindSet, K: Tracker<P>> Processor<P, T, K> {
                 let _ = threats.send(threat);
             }
         }
-        self.stats
+        self.counters.stats()
     }
 
     /// Decodes `record` into `self.decoded`, then handles it.
     fn record(&mut self, record: &Record, threats: &mut Vec<Arc<Threat<P, T, K::Ctx>>>) {
-        self.stats.records += 1;
+        self.counters.records.add(1);
         let view = match record.view() {
             Ok(view) => view,
             Err(err) => {
-                self.stats.invalid += 1;
+                self.counters.invalid.add(1);
                 log::debug!("invalid record: {err}");
                 return;
             }
         };
         let lost = self.cursor.advance(view.header());
         if lost > 0 {
-            self.stats.lost += u64::from(lost);
+            self.counters.lost.add(u64::from(lost));
             self.tracker.on_loss(u64::from(lost));
         }
         let Some(probe) = self.probes.get(&view.producer()) else {
-            self.stats.unknown_producer += 1;
+            self.counters.unknown_producer.add(1);
             return;
         };
         self.decoded.clear();
         if let Err(err) = probe.decode(&view, &mut self.decoded) {
-            self.stats.invalid += 1;
+            self.counters.invalid.add(1);
             log::debug!("{}: {err}", probe.spec().name);
             return;
         }
@@ -297,7 +363,7 @@ impl<P: PayloadSet, T: ThreatKindSet, K: Tracker<P>> Processor<P, T, K> {
                 context: self.tracker.context(found.process),
                 timestamp: SystemTime::now(),
             });
-            self.stats.threats += 1;
+            self.counters.threats.add(1);
             let _ = self.tap.send(Tapped::Threat(Arc::clone(&threat)));
             threats.push(threat);
         }

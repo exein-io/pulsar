@@ -15,11 +15,15 @@
 //! [`compose_threat_kind!`]. Threats and reporters are also generic over the
 //! context of the build's [`Tracker`](tracker::Tracker). The [`tracker`]
 //! module shows how the parts connect.
+//!
+//! A running Pulsar can be watched through an
+//! [`Observer`](observer::Observer): its status, its threats, and every event.
 
 pub mod daemon;
 pub mod detector;
 pub mod event;
 pub mod module;
+pub mod observer;
 pub mod payload;
 pub mod probe;
 pub mod processor;

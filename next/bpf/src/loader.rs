@@ -68,6 +68,16 @@ pub enum Attach {
 }
 
 impl Attach {
+    /// The kind of hook: "raw_tracepoint", "kprobe", "lsm" or "cgroup_skb".
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Attach::RawTracePoint(_) => "raw_tracepoint",
+            Attach::Kprobe(_) => "kprobe",
+            Attach::Lsm(_) => "lsm",
+            Attach::CgroupSkbEgress(_) | Attach::CgroupSkbIngress(_) => "cgroup_skb",
+        }
+    }
+
     fn program(&self) -> &'static str {
         match self {
             Attach::RawTracePoint(name)

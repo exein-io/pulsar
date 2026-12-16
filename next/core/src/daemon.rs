@@ -15,7 +15,7 @@ use bpf_filtering::{
     maps::{Image, RuleMap},
 };
 use pulsar_next_bpf::{
-    loader::{LoadedProbe, Loader, LoaderConfig},
+    loader::{LoadedProbe, Loader, LoaderConfig, ProbeSpec},
     misses::Misses,
     ring::{LossCounters, Ring, Shed},
 };
@@ -26,8 +26,9 @@ use tokio::{
 
 use crate::{
     module::{Module, check_names},
+    observer::{ModuleParts, Observer, Parts, ProbeStatus},
     payload::{OssPayload, PayloadSet},
-    processor::{Input, Processor, Reporter, Stats, Tapped},
+    processor::{Count, Input, Processor, Reporter, Stats},
     seed,
     table::TableConfig,
     threat::{OssThreatKind, Threat, ThreatKindSet},
@@ -49,7 +50,8 @@ pub struct CoreConfig {
     pub table: TableConfig,
     /// Records between the ring and the processor.
     pub input_queue: usize,
-    /// Threats waiting for each reporter; the oldest is dropped when full.
+    /// Threats waiting for each reporter, and for each observer of the
+    /// threats; the oldest is dropped when full.
     pub threat_queue: usize,
     /// Events and threats waiting for each observer of the tap; the oldest
     /// is dropped when full.
@@ -91,7 +93,7 @@ impl<P: PayloadSet, T: ThreatKindSet, K: Tracker<P>> PulsarBuilder<P, T, K> {
     /// Adds a module that the configuration turns off. It has no parts, but
     /// no other module can take its name.
     pub fn disabled_module(mut self, name: &'static str) -> Self {
-        self.modules.push(Module::new(name));
+        self.modules.push(Module::disabled(name));
         self
     }
 
@@ -115,10 +117,28 @@ impl<P: PayloadSet, T: ThreatKindSet, K: Tracker<P>> PulsarBuilder<P, T, K> {
     /// 6. Attach the other probes, then start the reporters.
     pub async fn build(self) -> anyhow::Result<Pulsar<P, T, K::Ctx>> {
         check_names(&self.modules)?;
+        let config = self.config;
+        let mut loader = Loader::new(config.loader.clone())?;
         let mut probes = Vec::new();
         let mut detectors = Vec::new();
         let mut starts = Vec::new();
+        let mut modules = Vec::new();
         for module in self.modules {
+            modules.push(ModuleParts {
+                name: module.name,
+                enabled: module.enabled,
+                probes: (module.probes.iter())
+                    .map(|probe| probe_status(probe.spec(), &loader))
+                    .collect(),
+                detectors: module
+                    .detectors
+                    .iter()
+                    .map(|detector| detector.name())
+                    .collect(),
+                reporters: (module.reporters.iter())
+                    .map(|reporter| (reporter.name, Arc::clone(&reporter.dropped)))
+                    .collect(),
+            });
             probes.extend(module.probes);
             detectors.extend(module.detectors);
             starts.extend(module.reporters.into_iter().map(|reporter| reporter.start));
@@ -126,9 +146,7 @@ impl<P: PayloadSet, T: ThreatKindSet, K: Tracker<P>> PulsarBuilder<P, T, K> {
         // Lifecycle probes first: they must be attached before the running
         // processes are read.
         probes.sort_by_key(|probe| !probe.reports_lifecycle());
-        let config = self.config;
 
-        let mut loader = Loader::new(config.loader.clone())?;
         let mut loaded = Vec::new();
         let (tap, _) = broadcast::channel(config.tap_queue);
         let mut processor = Processor::new(config.table.clone(), self.tracker, tap.clone());
@@ -151,6 +169,15 @@ impl<P: PayloadSet, T: ThreatKindSet, K: Tracker<P>> PulsarBuilder<P, T, K> {
         let ring = Ring::open(loader.pin_dir())?;
         let counters = LossCounters::open(loader.pin_dir())?;
         let ingest = tokio::spawn(ring.run(inputs.clone()));
+        let observer = Observer::new(
+            tap.downgrade(),
+            threats.downgrade(),
+            Parts {
+                btf: config.loader.btf_path.clone(),
+                modules,
+                counters: processor.counters(),
+            },
+        );
         let processor = tokio::spawn(processor.run(inputs_rx, threats.clone()));
 
         let lifecycle_object = loaded
@@ -217,8 +244,23 @@ impl<P: PayloadSet, T: ThreatKindSet, K: Tracker<P>> PulsarBuilder<P, T, K> {
             stop_losses,
             processor,
             reporters,
-            tap,
+            observer,
         })
+    }
+}
+
+/// The status of the probe of `spec`, once `loader` loads it: the programs
+/// it attaches depend only on the kernel's features, which the loader knows.
+fn probe_status(spec: &ProbeSpec, loader: &Loader) -> ProbeStatus {
+    let mut hooks = Vec::new();
+    for program in (spec.programs)(loader.features()) {
+        if !hooks.contains(&program.kind()) {
+            hooks.push(program.kind());
+        }
+    }
+    ProbeStatus {
+        name: spec.name,
+        hooks,
     }
 }
 
@@ -330,6 +372,7 @@ fn install_rules(
 pub(crate) async fn run_reporter<P: PayloadSet, T: ThreatKindSet, C: Send + Sync + 'static>(
     mut reporter: impl Reporter<P, T, C>,
     mut threats: broadcast::Receiver<Arc<Threat<P, T, C>>>,
+    dropped: Arc<Count>,
 ) {
     loop {
         match threats.recv().await {
@@ -338,8 +381,9 @@ pub(crate) async fn run_reporter<P: PayloadSet, T: ThreatKindSet, C: Send + Sync
                     log::warn!("{}: {err}", reporter.name());
                 }
             }
-            Err(broadcast::error::RecvError::Lagged(dropped)) => {
-                log::warn!("{}: {dropped} threats dropped", reporter.name());
+            Err(broadcast::error::RecvError::Lagged(lost)) => {
+                dropped.add(lost);
+                log::warn!("{}: {lost} threats dropped", reporter.name());
             }
             Err(broadcast::error::RecvError::Closed) => return,
         }
@@ -365,8 +409,8 @@ pub struct Pulsar<P, T, C> {
     processor: JoinHandle<Stats>,
     /// One task per reporter.
     reporters: Vec<JoinHandle<()>>,
-    /// Every event and threat, for observers.
-    tap: broadcast::Sender<Tapped<P, T, C>>,
+    /// What observers see.
+    observer: Observer<P, T, C>,
 }
 
 /// Pulsar with the OSS payloads and threat kinds, and no tracker.
@@ -393,9 +437,9 @@ impl<P: PayloadSet, T: ThreatKindSet, C> Pulsar<P, T, C> {
         }
     }
 
-    /// Every event and threat, for observers that may lose some.
-    pub fn tap(&self) -> broadcast::Receiver<Tapped<P, T, C>> {
-        self.tap.subscribe()
+    /// A view of this Pulsar while it runs: its status, events and threats.
+    pub fn observer(&self) -> Observer<P, T, C> {
+        self.observer.clone()
     }
 
     /// Runs until `signal` completes, then detaches the probes and lets the
