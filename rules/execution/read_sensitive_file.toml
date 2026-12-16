@@ -8,7 +8,7 @@ name = "Open sensitive file"
 type = "FileOpened"
 category = "execution"
 severity = "medium"
-description = "Detects the read of sensitive files with the exception of cron (cron for Debian like and cronie for RedHat like and SLES) and the standard PAM-based login stack (sshd, login, su, sudo, runuser, and the unix_chkpwd and systemd-userwork helpers), which legitimately reads these files on every authentication. Adversaries may read sensitive files to gather information about the system or to use in later stages of an attack."
+description = "Detects the read of sensitive files with the exception of cron (cron for Debian like and cronie for RedHat like and SLES) and the standard PAM-based login stack (sshd, login, su, sudo, runuser, and the unix_chkpwd helper), which legitimately reads these files on every authentication. Adversaries may read sensitive files to gather information about the system or to use in later stages of an attack."
 condition = '''
 (
 payload.filename IN ["/etc/shadow", "/etc/sudoers", "/etc/pam.conf", "/etc/security/pwquality.conf"]
@@ -17,5 +17,5 @@ payload.filename IN ["/etc/shadow", "/etc/sudoers", "/etc/pam.conf", "/etc/secur
 ) AND NOT header.image IN ["/usr/sbin/cron", "/usr/sbin/crond", "/usr/bin/crond",
   "/usr/sbin/sshd", "/usr/libexec/openssh/sshd-session", "/usr/lib/openssh/sshd-session",
   "/usr/bin/login", "/bin/su", "/usr/bin/su", "/usr/bin/sudo", "/usr/sbin/runuser", "/usr/bin/runuser",
-  "/sbin/unix_chkpwd", "/usr/sbin/unix_chkpwd", "/usr/bin/unix_chkpwd", "/usr/lib/systemd/systemd-userwork"]
+  "/sbin/unix_chkpwd", "/usr/sbin/unix_chkpwd", "/usr/bin/unix_chkpwd"]
 '''
