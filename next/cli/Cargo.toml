@@ -1,0 +1,19 @@
+[package]
+name = "pulsar-next-cli"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "pulsar-next"
+path = "src/main.rs"
+
+[dependencies]
+anstream = { workspace = true }
+anstyle = { workspace = true }
+clap = { workspace = true, features = ["derive"] }
+jiff = { workspace = true }
+pulsar-next-api = { workspace = true, features = ["client"] }
+# Not the workspace's: it has every feature.
+tokio = { version = "1.54.1", features = ["rt"] }

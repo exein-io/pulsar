@@ -25,7 +25,8 @@ Details are in the code. Good starting points are `core/src/core.rs` and `bpf/in
 
 The crate in folder `core` is the package `pulsar-next-core`, with its root in `src/core.rs` instead of `src/lib.rs`. The other crates are named the same way.
 
-- `api`: the API: status and monitors, on a Unix socket. Its server is behind the `server` feature, so that clients build without the core.
+- `api`: the API: status and monitors, on a Unix socket. Its server is behind the `server` feature, and its client behind `client`, so that clients build without the core.
+- `cli`: the `pulsar-next` binary, with the commands `status` and `monitor`. It runs on a Tokio runtime of a single thread.
 - `bpf-builder`: compiles probes and generates Rust types from ABI headers. Extensions use it too.
 - `bpf`: all kernel code, the C SDK in `include/pulsar/`, the loader and the ring reader.
 - `core`: events, payloads, threats, the process table, trackers, detectors, modules, the processor and the builder.
@@ -38,7 +39,7 @@ The crate in folder `core` is the package `pulsar-next-core`, with its root in `
 
 Not all modules were ported, as I wanted to have minimal working structure showcasing the new architecture.
 
-- The CLI and container details.
+- Container details.
 - CI for `next/`. What it tests, and which compilers are supported, will be decided later. For now the test suite runs locally with clang 18 as well (see `test-suite/vm.sh`).
 - The number of scratch slots per CPU (`slots_per_cpu`) and whether one pool serves every probe (`shared_slots`) are set for all probes at once. Later they could be set per probe, with groups of probes sharing a pool.
 - Seeding the interest map at start still has a gap for processes forked meanwhile. Reading the running processes with a BPF task iterator makes it shorter. /proc is read only on kernels without BTF.

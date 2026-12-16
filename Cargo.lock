@@ -2669,12 +2669,16 @@ dependencies = [
  "axum",
  "bytes",
  "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "log",
  "nix",
  "pulsar-next-core",
  "serde",
  "serde_json",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -2702,6 +2706,18 @@ dependencies = [
  "bindgen",
  "bpf-features",
  "quote",
+]
+
+[[package]]
+name = "pulsar-next-cli"
+version = "0.11.0-alpha.1"
+dependencies = [
+ "anstream",
+ "anstyle",
+ "clap",
+ "jiff",
+ "pulsar-next-api",
+ "tokio",
 ]
 
 [[package]]

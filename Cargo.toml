@@ -76,6 +76,7 @@ members = [
     "next/api",
     "next/bpf-builder",
     "next/bpf",
+    "next/cli",
     "next/core",
     "next/rules-engine",
     "next/reporters/threat-logger",
@@ -126,6 +127,8 @@ pulsar-next-smtp-notifier = { path = "next/reporters/smtp-notifier" }
 pulsar-next-test-suite-harness = { path = "next/test-suite-harness" }
 pulsar-next-threat-logger = { path = "next/reporters/threat-logger" }
 # External
+anstream = "1.0.0"
+anstyle = "1.0.14"
 anyhow = "1.0.104"
 aya = "0.14.0"
 aya-ebpf-bindings = "0.2.0"

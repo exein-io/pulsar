@@ -15,8 +15,11 @@
 //! make it lose threats.
 //!
 //! The server is behind the `server` feature, so that a client builds
-//! without Pulsar's core.
+//! without Pulsar's core. The client, behind the `client` feature, runs on a
+//! Tokio runtime: `pulsar-next` uses one of a single thread.
 
+#[cfg(feature = "client")]
+pub mod client;
 pub mod protocol;
 #[cfg(feature = "server")]
 pub mod server;

@@ -10,18 +10,32 @@ path = "src/api.rs"
 
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
-serde_json = { workspace = true }
-# The server's: a client builds without them.
+serde_json = { workspace = true, features = ["raw_value"] }
+# The client's and the server's: a build with neither has only the protocol.
+bytes = { workspace = true, optional = true }
+# Not the workspace's: its defaults and features would come with the client.
+futures-util = { version = "0.3.34", optional = true, default-features = false, features = ["io", "std"] }
+tokio = { version = "1.54.1", optional = true, features = ["net", "rt", "sync"] }
+# The client's.
+http-body-util = { workspace = true, optional = true }
+hyper = { workspace = true, optional = true, features = ["client", "http1"] }
+hyper-util = { workspace = true, optional = true, features = ["tokio"] }
+# The server's.
 anyhow = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
-bytes = { workspace = true, optional = true }
-futures-util = { workspace = true, optional = true }
 log = { workspace = true, optional = true }
 nix = { workspace = true, optional = true, features = ["fs", "socket"] }
 pulsar-next-core = { workspace = true, optional = true }
-tokio = { workspace = true, optional = true, features = ["net", "rt", "sync"] }
 
 [features]
+client = [
+    "dep:bytes",
+    "dep:futures-util",
+    "dep:http-body-util",
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:tokio",
+]
 server = [
     "dep:anyhow",
     "dep:axum",
@@ -32,3 +46,7 @@ server = [
     "dep:pulsar-next-core",
     "dep:tokio",
 ]
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["macros", "rt"] }
+uuid = { workspace = true, features = ["v7"] }
