@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-  - Upgrade `lettre` from 0.11.23 to 0.11.24 (RUSTSEC-2026-0560, RUSTSEC-2026-0561, RUSTSEC-2026-0562, RUSTSEC-2026-0563, RUSTSEC-2026-0564, RUSTSEC-2026-0565) (#467)
+- Upgrade `lettre` from 0.11.23 to 0.11.26 (RUSTSEC-2026-0560, RUSTSEC-2026-0561, RUSTSEC-2026-0562, RUSTSEC-2026-0563, RUSTSEC-2026-0564, RUSTSEC-2026-0565, RUSTSEC-2026-0665, RUSTSEC-2026-0666, RUSTSEC-2026-0667, RUSTSEC-2026-0668, RUSTSEC-2026-0669) (#467)
 - Upgrade `rusqlite` from 0.40.2 to 0.43.0, builds with `sqlite3-vendored` bundle SQLite 3.54.1 (RUSTSEC-2026-0459)
 - Replace `chrono` with `jiff`; `chrono` is unmaintained (RUSTSEC-2026-0543)
 - Podman image layer lookup follows the full parent chain regardless of layer store order, without duplicating the top layer, and reports cyclic parent chains as errors (#421)
