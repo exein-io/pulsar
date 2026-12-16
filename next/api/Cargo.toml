@@ -1,0 +1,34 @@
+[package]
+name = "pulsar-next-api"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[lib]
+path = "src/api.rs"
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+# The server's: a client builds without them.
+anyhow = { workspace = true, optional = true }
+axum = { workspace = true, optional = true }
+bytes = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true }
+log = { workspace = true, optional = true }
+nix = { workspace = true, optional = true, features = ["fs", "socket"] }
+pulsar-next-core = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true, features = ["net", "rt", "sync"] }
+
+[features]
+server = [
+    "dep:anyhow",
+    "dep:axum",
+    "dep:bytes",
+    "dep:futures-util",
+    "dep:log",
+    "dep:nix",
+    "dep:pulsar-next-core",
+    "dep:tokio",
+]

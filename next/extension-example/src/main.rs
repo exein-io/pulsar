@@ -46,6 +46,7 @@ async fn main() -> anyhow::Result<()> {
     let mut core = config.core()?;
     core.loader.pin_dir = PathBuf::from(PIN_DIR);
 
+    let api = config.bind_api()?;
     let builder = ExtPulsar::builder_with(core, DepthTracker::default());
     let detector = AnomalyStub {
         depths: builder.tracked(),
@@ -57,8 +58,10 @@ async fn main() -> anyhow::Result<()> {
         .module(Module::new("platform-stub").reporter(PlatformStub))
         .build()
         .await?;
+    let api = api.serve(pulsar.observer())?;
     log::info!("pulsard-example running");
     let stats = pulsar.with_graceful_shutdown(shutdown_signal()).await?;
+    drop(api);
     log::info!("stopped: {stats:?}");
     Ok(())
 }

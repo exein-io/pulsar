@@ -2662,6 +2662,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "pulsar-next-api"
+version = "0.11.0-alpha.1"
+dependencies = [
+ "anyhow",
+ "axum",
+ "bytes",
+ "futures-util",
+ "log",
+ "nix",
+ "pulsar-next-core",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "pulsar-next-bpf"
 version = "0.11.0-alpha.1"
 dependencies = [
@@ -2746,6 +2762,7 @@ dependencies = [
  "anyhow",
  "bpf-filtering",
  "log",
+ "pulsar-next-api",
  "pulsar-next-bpf",
  "pulsar-next-core",
  "pulsar-next-desktop-notifier",

@@ -12,6 +12,7 @@ path = "src/oss.rs"
 anyhow = { workspace = true }
 bpf-filtering = { workspace = true }
 log = { workspace = true }
+pulsar-next-api = { workspace = true, features = ["server"] }
 pulsar-next-bpf = { workspace = true }
 pulsar-next-core = { workspace = true }
 pulsar-next-desktop-notifier = { workspace = true }

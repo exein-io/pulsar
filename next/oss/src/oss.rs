@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use bpf_filtering::config::Config as FilteringConfig;
+use pulsar_next_api::{DEFAULT_SOCKET, server::Listener};
 use pulsar_next_bpf::loader::{
     DEFAULT_PIN_DIR, DEFAULT_SLOTS_PER_CPU, LoaderConfig, LogLevel, ShedThresholds,
     default_ring_size,
@@ -57,6 +58,8 @@ pub struct DaemonConfig {
     /// take the slots of the others, the process lifecycle included. Use 8
     /// slots per CPU then. Default: false.
     pub shared_slots: bool,
+    /// The Unix socket of the API. Default: `/var/run/pulsar.sock`.
+    pub api_socket_path: PathBuf,
 }
 
 impl Default for DaemonConfig {
@@ -71,6 +74,7 @@ impl Default for DaemonConfig {
             btf_path: None,
             slots_per_cpu: DEFAULT_SLOTS_PER_CPU,
             shared_slots: false,
+            api_socket_path: PathBuf::from(DEFAULT_SOCKET),
         }
     }
 }
@@ -140,6 +144,12 @@ impl Config {
         let text =
             std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+    }
+
+    /// Binds the API's socket. Its server starts with
+    /// [`Listener::serve`], once Pulsar is built.
+    pub fn bind_api(&self) -> anyhow::Result<Listener> {
+        Listener::bind(&self.daemon.api_socket_path).context("the API")
     }
 
     pub fn core(&self) -> anyhow::Result<CoreConfig> {

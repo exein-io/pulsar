@@ -23,12 +23,17 @@ async fn main() -> anyhow::Result<()> {
         None => Config::default(),
     };
 
+    // Bound first: a Pulsar already running fails this start before any
+    // probe is loaded.
+    let api = config.bind_api()?;
     let pulsar = OssPulsar::builder(config.core()?)
         .oss_defaults(&config)?
         .build()
         .await?;
+    let api = api.serve(pulsar.observer())?;
     log::info!("pulsard-next running");
     let stats = pulsar.with_graceful_shutdown(shutdown_signal()).await?;
+    drop(api);
     log::info!("stopped: {stats:?}");
     Ok(())
 }
