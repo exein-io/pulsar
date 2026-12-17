@@ -186,13 +186,11 @@ impl ContainerInfo {
     pub async fn from_container_id(
         container_id: ContainerId,
         uid: Uid,
-    ) -> Result<Option<Self>, ContainerError> {
-        let info = match container_id {
+    ) -> Result<Self, ContainerError> {
+        match container_id {
             ContainerId::Docker(id) => Self::from_docker_id(id).await,
             ContainerId::Libpod(id) => Self::from_libpod_id(id, uid),
-        };
-
-        info.map(Some)
+        }
     }
 
     async fn from_docker_id(id: String) -> Result<Self, ContainerError> {

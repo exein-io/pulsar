@@ -372,25 +372,23 @@ impl ProcessTracker {
     /// can't be read, so then the container keeps its id and nothing else.
     async fn container_info(&mut self, container_id: ContainerId, uid: Uid) -> ContainerInfo {
         let id = container_id.to_string();
-        match ContainerInfo::from_container_id(container_id, uid).await {
-            Ok(Some(container)) => return container,
-            Ok(None) => {}
-            Err(err) => {
+        ContainerInfo::from_container_id(container_id, uid)
+            .await
+            .unwrap_or_else(|err| {
                 if self.unresolved_containers.insert(id.clone()) {
                     log::warn!(
                         "container {id} is reported without name and image: {:#}",
                         anyhow::Error::from(err)
                     );
                 }
-            }
-        }
-        ContainerInfo {
-            id,
-            name: String::new(),
-            image: String::new(),
-            image_digest: String::new(),
-            layers: Vec::new(),
-        }
+                ContainerInfo {
+                    id,
+                    name: String::new(),
+                    image: String::new(),
+                    image_digest: String::new(),
+                    layers: Vec::new(),
+                }
+            })
     }
 
     fn get_info(&self, pid: Pid, ts: Timestamp) -> Result<ProcessInfo, TrackerError> {
