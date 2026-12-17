@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     future::Future,
     pin::Pin,
 };
@@ -147,6 +147,8 @@ struct ProcessTracker {
     pending_requests: Vec<(time::Instant, InfoRequest)>,
     /// pending process updates arrived before its fork
     pending_updates: HashMap<Pid, Vec<TrackerUpdate>>,
+    /// containers whose details couldn't be read, warned about once
+    unresolved_containers: HashSet<String>,
 }
 
 #[derive(Debug)]
@@ -199,6 +201,7 @@ impl ProcessTracker {
             next_cleanup: Timestamp::now() + CLEANUP_TIMEOUT,
             pending_requests: Vec::new(),
             pending_updates: HashMap::new(),
+            unresolved_containers: HashSet::new(),
         }
     }
 
@@ -285,16 +288,7 @@ impl ProcessTracker {
                     container_id,
                 } => {
                     let container = match container_id {
-                        Some(container_id) => {
-                            match ContainerInfo::from_container_id(container_id.clone(), uid).await
-                            {
-                                Ok(container) => container,
-                                Err(err) => {
-                                    log::error!("{err}");
-                                    None
-                                }
-                            }
-                        }
+                        Some(container_id) => Some(self.container_info(container_id, uid).await),
                         None => None,
                     };
 
@@ -334,14 +328,7 @@ impl ProcessTracker {
                 } => {
                     let container = match container_id {
                         Some(container_id) => {
-                            match ContainerInfo::from_container_id(container_id.clone(), uid).await
-                            {
-                                Ok(container) => container,
-                                Err(err) => {
-                                    log::error!("{err}");
-                                    None
-                                }
-                            }
+                            Some(self.container_info(container_id.clone(), uid).await)
                         }
                         None => None,
                     };
@@ -379,6 +366,29 @@ impl ProcessTracker {
                 }
             }
         })
+    }
+
+    /// The process is in a container even when the engine's metadata for it
+    /// can't be read, so then the container keeps its id and nothing else.
+    async fn container_info(&mut self, container_id: ContainerId, uid: Uid) -> ContainerInfo {
+        let id = container_id.to_string();
+        ContainerInfo::from_container_id(container_id, uid)
+            .await
+            .unwrap_or_else(|err| {
+                if self.unresolved_containers.insert(id.clone()) {
+                    log::warn!(
+                        "container {id} is reported without name and image: {:#}",
+                        anyhow::Error::from(err)
+                    );
+                }
+                ContainerInfo {
+                    id,
+                    name: String::new(),
+                    image: String::new(),
+                    image_digest: String::new(),
+                    layers: Vec::new(),
+                }
+            })
     }
 
     fn get_info(&self, pid: Pid, ts: Timestamp) -> Result<ProcessInfo, TrackerError> {
@@ -445,6 +455,16 @@ impl ProcessTracker {
                 }
                 _ => true,
             });
+            if !self.unresolved_containers.is_empty() {
+                let live: HashSet<&str> = self
+                    .processes
+                    .values()
+                    .filter_map(|p| p.container.as_ref())
+                    .map(|container| container.id.as_str())
+                    .collect();
+                self.unresolved_containers
+                    .retain(|id| live.contains(id.as_str()));
+            }
             self.next_cleanup = now + CLEANUP_TIMEOUT;
         }
     }
@@ -669,5 +689,77 @@ mod tests {
                 .await,
             Err(TrackerError::ProcessExited)
         );
+    }
+
+    /// No engine has metadata for this id on the test machine.
+    const MISSING_CONTAINER: &str =
+        "0000000000000000000000000000000000000000000000000000000000000000";
+
+    fn missing_container() -> Option<ContainerId> {
+        Some(ContainerId::Docker(MISSING_CONTAINER.to_string()))
+    }
+
+    fn fork(pid: Pid, container_id: Option<ContainerId>) -> TrackerUpdate {
+        TrackerUpdate::Fork {
+            ppid: Pid::from_raw(0),
+            pid,
+            uid: UID_USER,
+            gid: GID_USER,
+            timestamp: 10.into(),
+            namespaces: NAMESPACES_1,
+            container_id,
+        }
+    }
+
+    #[tokio::test]
+    async fn container_without_metadata_keeps_its_id() {
+        let only_id = Some(ContainerInfo {
+            id: MISSING_CONTAINER.to_string(),
+            name: String::new(),
+            image: String::new(),
+            image_digest: String::new(),
+            layers: Vec::new(),
+        });
+        let process_tracker = start_process_tracker();
+
+        process_tracker.update(fork(PID_1, missing_container()));
+        let info = process_tracker.get(PID_1, 12.into()).await.unwrap();
+        assert_eq!(info.container, only_id);
+
+        process_tracker.update(fork(PID_2, None));
+        process_tracker.update(TrackerUpdate::Exec {
+            pid: PID_2,
+            uid: UID_USER,
+            image: "/bin/after_exec".to_string(),
+            timestamp: 15.into(),
+            argv: Vec::new(),
+            namespaces: NAMESPACES_1,
+            container_id: missing_container(),
+        });
+        let info = process_tracker.get(PID_2, 17.into()).await.unwrap();
+        assert_eq!(info.container, only_id);
+    }
+
+    #[tokio::test]
+    async fn unresolved_container_is_forgotten_with_its_processes() {
+        let (_tx, rx) = mpsc::unbounded_channel();
+        let mut tracker = ProcessTracker::new(rx);
+        for pid in [PID_1, PID_2] {
+            tracker.handle_update(fork(pid, missing_container())).await;
+        }
+        assert_eq!(tracker.unresolved_containers.len(), 1);
+
+        for pid in [PID_1, PID_2] {
+            tracker
+                .handle_update(TrackerUpdate::Exit {
+                    pid,
+                    timestamp: 20.into(),
+                })
+                .await;
+        }
+        tracker.next_cleanup = 0.into();
+        tracker.cleanup();
+        assert!(!tracker.processes.contains_key(&PID_1));
+        assert!(tracker.unresolved_containers.is_empty());
     }
 }

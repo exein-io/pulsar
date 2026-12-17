@@ -40,6 +40,9 @@ impl fmt::Display for Event {
         let payload = self.payload();
 
         let process_info = match header.container {
+            Some(ref container) if container.image.is_empty() => {
+                format!("{} {image} ({pid})", container.id)
+            }
             Some(ref container) => {
                 let container_image = &container.image;
                 let container_image_digest = &container.image_digest;
